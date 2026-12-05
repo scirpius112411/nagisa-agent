@@ -1,0 +1,33 @@
+"""只跑网页（不连 Telegram）：本地 / 内网测试用。
+
+  python -m nagisa.webonly
+用独立的 .env 和 DATA_DIR，不要指向服务器上正在用的数据库。
+"""
+import asyncio
+import logging
+import sys
+
+from .config import Config
+from .core import Character
+from .llm import LLM
+from .memory import Memory
+
+
+async def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    cfg = Config.load()
+    llm = LLM(cfg.llm_provider, cfg.llm_base_url, cfg.llm_api_key, cfg.llm_proxy, thinking=cfg.llm_thinking)
+    mem = Memory(cfg.data_dir / "nagisa.db")
+    from .web import start_web
+    runner = await start_web(Character(cfg, llm, mem))
+    print(f"\n打开：http://127.0.0.1:{cfg.web_port}/{cfg.web_secret_path}/\n", flush=True)
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await runner.cleanup()
+        await llm.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

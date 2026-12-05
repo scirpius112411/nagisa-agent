@@ -1,0 +1,23 @@
+.env
+*.env
+!.env.example
+login.txt
+worker_config.json
+start_*.bat
+data/
+assets/
+venv/
+.venv/
+__pycache__/
+*.pyc
+# 版权素材 / 模型一律不进仓库
+*.safetensors
+*.pth
+*.ckpt
+*.npy
+*.wav
+*.mp3
+*.ogg
+*.png
+*.jpg
+*.webp
