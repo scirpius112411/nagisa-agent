@@ -54,6 +54,9 @@ class Character:
     def __init__(self, cfg: Config, llm: LLM, memory: Memory):
         self.cfg = cfg
         self.llm = llm
+        # 辅助调用（翻译/表情/评分/摘要）可以走另一家：例如主对话 Gemini、辅助 DeepSeek
+        self.aux = (LLM(cfg.llm_aux_provider, cfg.llm_aux_base_url, cfg.llm_aux_api_key, cfg.llm_proxy)
+                    if cfg.llm_aux_provider else llm)
         self.mem = memory
         self.tz = ZoneInfo(cfg.timezone)
         p = cfg.prompts_dir
@@ -126,6 +129,14 @@ class Character:
         asyncio.create_task(self._refresh_weather(chat_id))
         return msg_id, bubbles
 
+    def undo_last_rating(self, chat_id: int) -> None:
+        """用户改了最近一轮的消息：撤回那一轮的踩雷评分，按新内容重新评。"""
+        rating = getattr(self, "_rating", None)
+        if rating and not rating.done():
+            rating.cancel()
+        prev, _ = self.mem.get_state(chat_id, "temper_prev")
+        self.mem.set_state(chat_id, "temper", prev)
+
     # ------------------------------------------------------------ 苛立ち（踩雷累积）
     def temper(self, chat_id: int) -> float:
         value, ts = self.mem.get_state(chat_id, "temper")
@@ -142,7 +153,7 @@ class Character:
             "{reply}", "\n".join(bubbles)[:800])
         level = 0
         try:
-            raw = await self.llm.chat(
+            raw = await self.aux.chat(
                 model=self.cfg.llm_aux_model,
                 system_static=self.static_prompt,
                 system_dynamic="（ここからは会話ではなく判定タスク。JSON だけを出力する。）",
@@ -154,6 +165,7 @@ class Character:
         level = min(3, max(0, level))
         now = self.temper(chat_id)
         new = max(0.0, now - 0.5) if level == 0 else min(TEMPER_MAX, now + level)
+        self.mem.set_state(chat_id, "temper_prev", now)   # 编辑消息时用来撤回这一轮的评分
         self.mem.set_state(chat_id, "temper", new)
         log.info("苛立ち %.1f → %.1f（本次 %d）", now, new, level)
         return level
@@ -243,21 +255,28 @@ class Character:
                   .replace("{exprs}", " / ".join(allowed))
                   .replace("{bubbles}", listing).replace("{lang}", lang_name))
         items = []
-        try:
-            raw = await self.llm.chat(
-                model=self.cfg.llm_aux_model,
-                system_static="あなたは JSON だけを出力する翻訳・注釈ツールです。",
-                system_dynamic="",
-                messages=[Msg("user", prompt)],
-                max_tokens=800, temperature=0.2,
-            )
-            for it in _json_obj(raw).get("items", [])[: len(bubbles)]:
-                if not isinstance(it, dict):
-                    continue
-                expr = it.get("expr") if it.get("expr") in allowed else "normal"
-                items.append({"t": str(it.get("t", "")).strip()[:500], "expr": expr})
-        except Exception:
-            log.exception("翻译/表情标注失败")
+        for attempt in range(2):                      # 译文还是日文（模型偷懒照抄）就再试一次
+            try:
+                raw = await self.aux.chat(
+                    model=self.cfg.llm_aux_model,
+                    system_static="あなたは JSON だけを出力する翻訳・注釈ツールです。",
+                    system_dynamic="",
+                    messages=[Msg("user", prompt + (_STRICT.replace("{lang}", lang_name) if attempt else ""))],
+                    max_tokens=800, temperature=0.2,
+                )
+                items = []
+                for it in _json_obj(raw).get("items", [])[: len(bubbles)]:
+                    if not isinstance(it, dict):
+                        continue
+                    expr = it.get("expr") if it.get("expr") in allowed else "normal"
+                    items.append({"t": str(it.get("t", "")).strip()[:500], "expr": expr})
+            except Exception:
+                log.exception("翻译/表情标注失败")
+            if not any(_untranslated(b, it["t"], lang) for b, it in zip(bubbles, items)):
+                break
+        for b, it in zip(bubbles, items):
+            if _untranslated(b, it["t"], lang):
+                it["t"] = ""                          # 宁可留空，也不把日文原文当译文显示
         while len(items) < len(bubbles):
             items.append({"t": "", "expr": items[-1]["expr"] if items else "normal"})
         data = {"items": items, "lang": lang}
@@ -281,19 +300,23 @@ class Character:
             return None
         prompt = (f"以下はユーザーがチャットで送った文です。自然な{lang_name}に翻訳してください。"
                   f"説明や注釈は付けない。JSON だけを出力：{{\"t\": \"...\"}}\n\n【文】\n{text[:800]}")
-        try:
-            raw = await self.llm.chat(
-                model=self.cfg.llm_aux_model,
-                system_static="あなたは JSON だけを出力する翻訳ツールです。",
-                system_dynamic="",
-                messages=[Msg("user", prompt)],
-                max_tokens=400, temperature=0.2,
-            )
-            t = str(_json_obj(raw).get("t", "")).strip()[:800]
-        except Exception:
-            log.exception("用户消息翻译失败")
-            return None
-        if not t:
+        t = ""
+        for attempt in range(2):
+            try:
+                raw = await self.aux.chat(
+                    model=self.cfg.llm_aux_model,
+                    system_static="あなたは JSON だけを出力する翻訳ツールです。",
+                    system_dynamic="",
+                    messages=[Msg("user", prompt + (_STRICT.replace("{lang}", lang_name) if attempt else ""))],
+                    max_tokens=400, temperature=0.2,
+                )
+                t = str(_json_obj(raw).get("t", "")).strip()[:800]
+            except Exception:
+                log.exception("用户消息翻译失败")
+                return None
+            if t and t.strip() != text.strip():
+                break
+        if not t or t.strip() == text.strip():
             return None
         data = {"t": t, "lang": lang}
         self.mem.set_meta(msg_id, data)
@@ -441,14 +464,14 @@ class Character:
         today = _fmt_day(self._today())
 
         try:
-            daily_raw = await self.llm.chat(
+            daily_raw = await self.aux.chat(
                 model=self.cfg.llm_aux_model,
                 system_static="あなたは JSON だけを出力する抽出器です。",
                 system_dynamic="",
                 messages=[Msg("user", _DAILY_TPL.replace("{transcript}", transcript).replace("{name}", self.cfg.char_name).replace("{short}", self.cfg.char_short))],
                 max_tokens=800, temperature=0.0,
             )
-            summary = await self.llm.chat(
+            summary = await self.aux.chat(
                 model=self.cfg.llm_aux_model,
                 system_static="あなたは正確で簡潔な記録係です。",
                 system_dynamic="",
@@ -458,7 +481,7 @@ class Character:
                 max_tokens=1600, temperature=0.2,
             )
             known = self.mem.facts(chat_id)
-            facts_raw = await self.llm.chat(
+            facts_raw = await self.aux.chat(
                 model=self.cfg.llm_aux_model,
                 system_static="あなたは JSON だけを出力する抽出器です。",
                 system_dynamic="",
@@ -467,7 +490,7 @@ class Character:
                     transcript=transcript) + _FACT_RULES.replace("{today}", today))],
                 max_tokens=600, temperature=0.0,
             )
-            worry_raw = await self.llm.chat(
+            worry_raw = await self.aux.chat(
                 model=self.cfg.llm_aux_model,
                 system_static="あなたは JSON だけを出力する抽出器です。",
                 system_dynamic="",
@@ -707,6 +730,19 @@ def _parse_daily(raw: str) -> list[dict]:
             if e["text"].strip():
                 out.append({"msg": e["msg"], "text": e["text"].strip()[:200]})
     return out
+
+
+_STRICT = "\n\n【重要】必ず{lang}に翻訳すること。原文（日本語）をそのまま返してはいけない。"
+_KANA = re.compile(r"[\u3041-\u3096\u30a1-\u30fa]")
+
+
+def _untranslated(src: str, t: str, lang: str) -> bool:
+    """译文是否其实没翻：和原文一样，或目标是中/英文却还带一堆假名。"""
+    if not t:
+        return False
+    if t.strip() == src.strip() and len(_KANA.findall(src)) >= 2:
+        return True
+    return lang in ("zh", "en") and len(_KANA.findall(t)) >= 3
 
 
 def _parse_worries(raw: str) -> list[dict]:

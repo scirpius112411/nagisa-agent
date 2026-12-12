@@ -79,6 +79,19 @@ body.no-zh #zh{display:none}
 .entry.user .who{color:#8fa1b8}
 .entry .ja{font-family:var(--font-ja);font-size:16px;line-height:1.7;white-space:pre-wrap}
 .entry .zh{font-size:13px;color:var(--ink-mute);margin-top:3px;white-space:pre-wrap}
+.entry .edit{float:right;border:0;background:none;color:var(--ink-mute);font-size:13px;cursor:pointer;padding:2px 6px}
+.entry .edited{font-size:11px;color:var(--ink-mute);margin-left:6px;letter-spacing:0}
+.entry textarea{width:100%;box-sizing:border-box;font:inherit;font-family:var(--font-ja);font-size:16px;line-height:1.6;
+  background:rgba(255,255,255,.06);color:inherit;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:8px 10px;resize:vertical}
+.entry .edit-bar{display:flex;gap:8px;justify-content:flex-end;margin-top:6px}
+.entry .edit-bar button{border:0;border-radius:9px;padding:7px 12px;cursor:pointer;background:rgba(255,255,255,.1);color:inherit}
+.entry .edit-bar button.ok{background:var(--accent);color:#fff}
+#log header .acts{display:flex;gap:8px}
+#export-menu{position:absolute;right:16px;top:calc(env(safe-area-inset-top) + 52px);z-index:9;display:none;flex-direction:column;
+  background:rgba(30,24,22,.97);border:1px solid rgba(255,255,255,.12);border-radius:12px;overflow:hidden}
+#export-menu.on{display:flex}
+#export-menu a{padding:10px 18px;color:inherit;text-decoration:none;font-size:14px}
+#export-menu a:hover{background:rgba(255,255,255,.08)}
 .entry .play{float:right;border:0;background:none;color:var(--accent-2);font-size:15px;cursor:pointer;padding:2px 6px}
 .chip.off{opacity:.35}
 body.no-zh .entry .zh{display:none}
@@ -128,7 +141,8 @@ body.no-zh .entry .zh{display:none}
   </div>
 
   <section id="log" aria-hidden="true">
-    <header><h2>履 歴</h2><button class="chip" id="log-close">閉じる</button></header>
+    <header><h2>履 歴</h2><div class="acts"><button class="chip" id="log-export" title="エクスポート（Markdown）">⤓</button><button class="chip" id="log-close">閉じる</button></div></header>
+    <div id="export-menu"><a data-days="0">全部</a><a data-days="30">最近 30 日</a><a data-days="7">最近 7 日</a><a data-days="1">今日</a></div>
     <div id="log-list"></div>
   </section>
 
@@ -371,6 +385,12 @@ function renderLog(){
         pb.onclick = async () => { const url = await fetchAudio(m, i); if (url) { player.src = url; player.play().catch(()=>{}); } };
         who.append(pb);
       }
+      if (m.role === "user" && m.edited) { const s2 = document.createElement("span"); s2.className="edited"; s2.textContent="（編集済み）"; who.append(s2); }
+      if (m.role === "user" && m.editable && !S.pending) {
+        const eb = document.createElement("button"); eb.className = "edit"; eb.textContent = "✎ 編集"; eb.title = "編集して返事をやり直す";
+        eb.onclick = () => startEdit(e, m, ja);
+        who.append(eb);
+      }
       e.append(who, ja);
       const t = m.role === "assistant" ? m.meta?.items?.[i]?.t : m.meta?.t;
       if (t) { const z = document.createElement("div"); z.className="zh"; z.textContent = t; e.append(z); }
@@ -381,6 +401,35 @@ function renderLog(){
 }
 $("#btn-log").onclick = () => { renderLog(); $("#log").classList.add("on"); $("#log").setAttribute("aria-hidden","false");
                                 const l=$("#log-list"); l.scrollTop = l.scrollHeight; };
+function startEdit(entry, m, ja){
+  const ta = document.createElement("textarea"); ta.value = m.bubbles[0]; ta.rows = Math.min(6, Math.max(2, ta.value.split("\n").length + 1));
+  const bar = document.createElement("div"); bar.className = "edit-bar";
+  const cancel = document.createElement("button"); cancel.textContent = "キャンセル";
+  const ok = document.createElement("button"); ok.className = "ok"; ok.textContent = "保存して返事をやり直す";
+  bar.append(cancel, ok); ja.replaceWith(ta); entry.querySelectorAll(".zh").forEach(z => z.remove()); entry.append(bar); ta.focus();
+  cancel.onclick = () => renderLog();
+  ok.onclick = async () => {
+    const text = ta.value.trim(); if (!text || text === m.bubbles[0]) { renderLog(); return; }
+    if (text.startsWith("/")) { $("#err").textContent = "「/」で始まるコマンドは Telegram 専用です"; return; }
+    ok.disabled = cancel.disabled = true; ok.textContent = "返事を考え中…"; S.pending = true;
+    try {
+      const r = await api("edit", {method:"POST", body: JSON.stringify({id: m.id, text})});
+      clearTimeout(S.auto); if (S.typing) next(); S.queue = [];
+      const old = new Set(S.messages.map(x => x.id));
+      S.messages = r.messages; S.lastId = Math.max(0, ...r.messages.map(x => x.id));
+      $("#log").classList.remove("on"); $("#log").setAttribute("aria-hidden","true");
+      for (const x of r.messages) if (x.role === "assistant" && x.id > m.id && !old.has(x.id)) enqueue(x);
+    } catch (e) {
+      $("#err").textContent = e.data?.error === "not_editable" ? "このメッセージはもう編集できません" : "編集できませんでした（" + (e.data?.detail || e.message) + "）";
+      renderLog();
+    } finally { S.pending = false; }
+  };
+}
+$("#log-export").onclick = ev => { ev.stopPropagation(); $("#export-menu").classList.toggle("on"); };
+document.addEventListener("click", () => $("#export-menu").classList.remove("on"));
+$("#export-menu").querySelectorAll("a").forEach(a => a.onclick = () => {
+  const d = a.dataset.days; location.href = `${BASE}api/export.md${d !== "0" ? "?days=" + d : ""}`;
+});
 $("#log-close").onclick = () => { $("#log").classList.remove("on"); $("#log").setAttribute("aria-hidden","true"); };
 function renderVoiceBtn(){
   const b = $("#btn-voice");

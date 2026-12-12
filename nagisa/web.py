@@ -10,6 +10,8 @@ import base64
 import hmac
 import json
 import logging
+import time
+from datetime import datetime
 from pathlib import Path
 
 from aiohttp import web
@@ -77,6 +79,8 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
 
     def serialize(rows) -> list[dict]:
         metas = mem.get_meta([r[0] for r in rows])     # 用户消息也可能有翻译 meta
+        editable = mem.editable_ids(chat)
+        edited = mem.edited_ids([r[0] for r in rows])
         out = []
         for mid, role, content, ts in rows:
             if role == "user" and content.startswith("（") and content.endswith("）"):
@@ -86,6 +90,8 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
                 "bubbles": [b for b in content.split("\n\n") if b.strip()] if role == "assistant"
                            else [content],
                 "meta": metas.get(mid),
+                "editable": mid in editable,
+                "edited": mid in edited,
             })
         return out
 
@@ -185,18 +191,89 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
             else:
                 uid = mem.add(chat, "user", text)
                 asyncio.create_task(char.translate_user_message(chat, uid, text))
-            rounds = 0
-            while mem.has_unanswered(chat) and rounds < 3:
-                rounds += 1
-                try:
-                    msg_id, bubbles = await char.reply_full(chat)
-                except Exception as exc:
-                    log.exception("网页生成失败")
-                    return web.json_response({"error": "llm", "detail": str(exc)[:200]},
-                                             status=502)
-                await char.annotate(msg_id, bubbles, EXPRS)
+            err = await reply_loop()
+            if err:
+                return err
         asyncio.create_task(_maintain(char, chat))
         return web.json_response({"messages": serialize(mem.history(chat, after, 50))})
+
+    async def reply_loop():
+        rounds = 0
+        while mem.has_unanswered(chat) and rounds < 3:
+            rounds += 1
+            try:
+                msg_id, bubbles = await char.reply_full(chat)
+            except Exception as exc:
+                log.exception("网页生成失败")
+                return web.json_response({"error": "llm", "detail": str(exc)[:200]}, status=502)
+            await char.annotate(msg_id, bubbles, EXPRS)
+        return None
+
+    async def edit(req: web.Request):
+        """改最近一轮里自己发的消息，删掉她原来的回复，按新内容重新回答。"""
+        try:
+            body = await req.json()
+            msg_id = int(body.get("id", 0))
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError, AttributeError):
+            return web.json_response({"error": "json"}, status=400)
+        text = str(body.get("text", "")).strip()
+        if not text or len(text) > MAX_TEXT:
+            return web.json_response({"error": "length"}, status=400)
+        if text.startswith("/"):
+            return web.json_response({"error": "command"}, status=400)
+        async with char.lock(chat):
+            if msg_id not in mem.editable_ids(chat):
+                return web.json_response({"error": "not_editable"}, status=409)
+            char.undo_last_rating(chat)
+            mem.edit_message(chat, msg_id, text, "web", drop_replies=True)
+            asyncio.create_task(char.translate_user_message(chat, msg_id, text))
+            err = await reply_loop()
+            if err:
+                return err
+        return web.json_response({"messages": serialize(mem.history(chat, 0, 60)), "reload": True})
+
+    async def export_md(req: web.Request):
+        """导出聊天记录（Markdown）。?days=N 只导最近 N 天，0 / 不填 = 全部。"""
+        try:
+            days = max(0, int(req.query.get("days", "0")))
+        except ValueError:
+            days = 0
+        tz = char.tz
+        since = time.time() - days * 86400 if days else 0.0
+        rows = mem.export_rows(chat, since)
+        metas = mem.get_meta([r[0] for r in rows])
+        now = datetime.now(tz)
+        out = [f"# {cfg.char_name} との会話記録", "",
+               f"導出：{now:%Y-%m-%d %H:%M}（{'全期間' if not days else f'直近 {days} 日'}、{len(rows)} 件）", ""]
+        day = None
+        for mid, role, content, ts, image, edited_flag in rows:
+            if role == "user" and content.startswith("（") and content.endswith("）"):
+                continue
+            t = datetime.fromtimestamp(ts, tz)
+            if t.date() != day:
+                day = t.date()
+                out += ["", f"## {day:%Y-%m-%d}（{'月火水木金土日'[day.weekday()]}）", ""]
+            who = cfg.char_short if role == "assistant" else "あなた"
+            mark = "（編集済み）" if edited_flag else ""
+            out.append(f"**{t:%H:%M} {who}**{mark}  ")
+            meta = metas.get(mid) or {}
+            if role == "assistant":
+                bubbles = [b for b in content.split("\n\n") if b.strip()]
+                items = meta.get("items") or []
+                for i, b in enumerate(bubbles):
+                    out.append(b.replace("\n", "  \n") + "  ")
+                    tr = items[i].get("t", "") if i < len(items) else ""
+                    if tr:
+                        out.append(f"> {tr}  ")
+            else:
+                out.append(content.replace("\n", "  \n") + "  ")
+                if meta.get("t"):
+                    out.append(f"> {meta['t']}  ")
+            out.append("")
+        name = f"{cfg.char_id}-chat-{now:%Y%m%d-%H%M}.md"
+        return web.Response(text="\n".join(out), content_type="text/markdown", charset="utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"',
+                                     "Cache-Control": "no-store"})
 
     async def annotate(req: web.Request):
         """Telegram 或主动消息产生的回复没有翻译，前端看到时再补。"""
@@ -335,6 +412,8 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
     app.router.add_get(base + "/api/poll", need_auth(poll))
     app.router.add_post(base + "/api/send", need_auth(send))
     app.router.add_post(base + "/api/annotate", need_auth(annotate))
+    app.router.add_post(base + "/api/edit", need_auth(edit))
+    app.router.add_get(base + "/api/export.md", need_auth(export_md))
     app.router.add_get(base + "/api/settings", need_auth(settings_get))
     app.router.add_post(base + "/api/settings", need_auth(settings_post))
     app.router.add_get(base + "/api/location", need_auth(location_get))

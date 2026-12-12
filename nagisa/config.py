@@ -71,6 +71,10 @@ class Config:
     char_name: str = "古河渚"
     char_short: str = "渚"
     char_tone: str = "丁寧で少し控えめな"
+    # 辅助调用（翻译/表情/评分/摘要）可单独走另一家服务商；空 = 和主对话相同
+    llm_aux_provider: str = ""
+    llm_aux_base_url: str = ""
+    llm_aux_api_key: str = ""
     prompts_dir: Path = field(default_factory=lambda: Path(__file__).parent / "prompts")
 
     @classmethod
@@ -111,6 +115,11 @@ class Config:
             temper_enabled=e("TEMPER", "on").lower() in ("on", "1", "true"),
             llm_proxy=e("LLM_PROXY") or None,
             llm_thinking=e("LLM_THINKING", "off").lower() in ("on", "1", "true"),
+            llm_aux_provider=(e("LLM_AUX_PROVIDER", "") or "").lower(),
+            llm_aux_base_url=(e("LLM_AUX_BASE_URL", "") or {"deepseek": "https://api.deepseek.com",
+                              "anthropic": "https://api.anthropic.com"}.get(
+                              (e("LLM_AUX_PROVIDER", "") or "").lower(), "")).rstrip("/"),
+            llm_aux_api_key=e("LLM_AUX_API_KEY", ""),
             data_dir=data_dir,
             timezone=e("TIMEZONE", "Asia/Taipei"),
             debounce_seconds=float(e("DEBOUNCE_SECONDS", "3")),

@@ -229,6 +229,19 @@ class NagisaBot:
             if self._allowed(msg):
                 await msg.answer("命令：/memory /forget /export /exclude /include /proactive /location /lang /reset /id")
 
+        @r.edited_message(F.text)
+        async def on_edited(msg: Message):
+            """Telegram 里改了自己发的消息 → 同步改数据库里那条（只改文字，不重新生成回复）。
+            已经压缩进记忆摘要的旧消息不改，免得原文和摘要对不上。"""
+            if not self._allowed(msg) or msg.text.startswith("/"):
+                return
+            row = self.mem.by_tg_id(msg.chat.id, msg.message_id)
+            if not row or row[1]:
+                return
+            self.mem.edit_message(msg.chat.id, row[0], msg.text, "telegram", drop_replies=False)
+            asyncio.create_task(self.char.translate_user_message(msg.chat.id, row[0], msg.text))
+            log.info("同步 Telegram 编辑：消息 #%s", row[0])
+
         @r.message()
         async def on_message(msg: Message):
             if not self._allowed(msg):
@@ -245,7 +258,8 @@ class NagisaBot:
             content = _describe(msg)
             if content is None:
                 return
-            uid = self.mem.add(msg.chat.id, "user", content, msg.date.timestamp())
+            uid = self.mem.add(msg.chat.id, "user", content, msg.date.timestamp(),
+                               tg_msg_id=msg.message_id)
             if msg.text:    # 纯文字才翻译；贴图/图片等描述性文本不翻译
                 asyncio.create_task(self.char.translate_user_message(msg.chat.id, uid, content))
             self._schedule(msg.chat.id)
@@ -302,7 +316,7 @@ class NagisaBot:
             from .web import start_web
             web_runner = await start_web(self.char, self.hub)
         try:
-            await self.dp.start_polling(self.bot, allowed_updates=["message"])
+            await self.dp.start_polling(self.bot, allowed_updates=["message", "edited_message"])
         finally:
             if web_runner is not None:
                 await web_runner.cleanup()

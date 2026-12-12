@@ -115,6 +115,14 @@ CREATE TABLE IF NOT EXISTS followups (
     asked_count INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending'   -- pending / asked / dropped / done
 );
+CREATE TABLE IF NOT EXISTS message_edits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    msg_id INTEGER NOT NULL,
+    old_content TEXT NOT NULL,
+    new_content TEXT NOT NULL,
+    source TEXT NOT NULL,          -- web / telegram
+    ts REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS message_meta (
     msg_id INTEGER PRIMARY KEY,     -- messages.id
     data TEXT NOT NULL,             -- JSON：{"items":[{"zh":..., "expr":...}], "source":"web"}
@@ -151,6 +159,9 @@ class Memory:
             "ALTER TABLE proactive_events ADD COLUMN topic TEXT NOT NULL DEFAULT ''",
             # v2.4：用户发来的图片（data/images/ 下的文件名）
             "ALTER TABLE messages ADD COLUMN image TEXT",
+            # v2.6：消息编辑 / Telegram 编辑同步
+            "ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE messages ADD COLUMN tg_msg_id INTEGER",
         ):
             try:
                 self.db.execute(statement)
@@ -160,12 +171,79 @@ class Memory:
 
     # ---- messages ----
     def add(self, chat_id: int, role: str, content: str, ts: float | None = None,
-            bubbles: int | None = None, image: str | None = None) -> int:
+            bubbles: int | None = None, image: str | None = None,
+            tg_msg_id: int | None = None) -> int:
         cur = self.db.execute(
-            "INSERT INTO messages(chat_id, role, content, ts, bubbles, image) VALUES (?,?,?,?,?,?)",
-            (chat_id, role, content, ts or time.time(), bubbles, image),
+            "INSERT INTO messages(chat_id, role, content, ts, bubbles, image, tg_msg_id) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (chat_id, role, content, ts or time.time(), bubbles, image, tg_msg_id),
         )
         return int(cur.lastrowid)
+
+    # ---- v2.6：编辑 ----
+    def editable_ids(self, chat_id: int) -> set[int]:
+        """可编辑 = 最近一轮里用户发的消息（末尾她的回复之前那一串用户消息；
+        或者还没被回复的末尾用户消息）。已进摘要的、被排除的不算。"""
+        rows = self.db.execute(
+            "SELECT id, role, summarized FROM messages WHERE chat_id=? AND excluded=0 "
+            "ORDER BY id DESC LIMIT 40", (chat_id,)).fetchall()
+        out, i = set(), 0
+        while i < len(rows) and rows[i][1] == "assistant":
+            i += 1
+        while i < len(rows) and rows[i][1] == "user":
+            mid, _, summ = rows[i]
+            content = self.db.execute("SELECT content FROM messages WHERE id=?", (mid,)).fetchone()[0]
+            if not summ and not (content.startswith("（") and content.endswith("）")):
+                out.add(mid)
+            i += 1
+        return out
+
+    def edited_ids(self, ids: list[int]) -> set[int]:
+        if not ids:
+            return set()
+        q = ",".join("?" * len(ids))
+        return {r[0] for r in self.db.execute(
+            f"SELECT id FROM messages WHERE edited=1 AND id IN ({q})", ids)}
+
+    def edit_message(self, chat_id: int, msg_id: int, new: str, source: str,
+                     drop_replies: bool) -> list[int]:
+        """改写一条用户消息。drop_replies=True 时删掉它之后她的回复（准备重新生成），
+        返回被删的消息 id。旧内容写进 message_edits，可追溯。"""
+        old = self.db.execute("SELECT content FROM messages WHERE chat_id=? AND id=? AND role='user'",
+                              (chat_id, msg_id)).fetchone()
+        if not old:
+            raise KeyError(msg_id)
+        dropped: list[int] = []
+        self.db.execute("BEGIN")
+        try:
+            self.db.execute("INSERT INTO message_edits(msg_id, old_content, new_content, source, ts) "
+                            "VALUES (?,?,?,?,?)", (msg_id, old[0], new, source, time.time()))
+            self.db.execute("UPDATE messages SET content=?, edited=1 WHERE id=?", (new, msg_id))
+            self.db.execute("DELETE FROM message_meta WHERE msg_id=?", (msg_id,))
+            if drop_replies:
+                dropped = [r[0] for r in self.db.execute(
+                    "SELECT id FROM messages WHERE chat_id=? AND id>? AND role='assistant'",
+                    (chat_id, msg_id))]
+                if dropped:
+                    q = ",".join("?" * len(dropped))
+                    self.db.execute(f"DELETE FROM message_meta WHERE msg_id IN ({q})", dropped)
+                    self.db.execute(f"DELETE FROM daily_events WHERE msg_id IN ({q})", dropped)
+                    self.db.execute(f"DELETE FROM messages WHERE id IN ({q})", dropped)
+            self.db.execute("COMMIT")
+        except Exception:
+            self.db.execute("ROLLBACK")
+            raise
+        return dropped
+
+    def by_tg_id(self, chat_id: int, tg_msg_id: int) -> tuple | None:
+        return self.db.execute(
+            "SELECT id, summarized FROM messages WHERE chat_id=? AND tg_msg_id=? AND role='user'",
+            (chat_id, tg_msg_id)).fetchone()
+
+    def export_rows(self, chat_id: int, since: float = 0.0) -> list[tuple]:
+        return self.db.execute(
+            "SELECT id, role, content, ts, image, edited FROM messages "
+            "WHERE chat_id=? AND excluded=0 AND ts>=? ORDER BY id", (chat_id, since)).fetchall()
 
     def images_for(self, ids: list[int]) -> dict[int, str]:
         if not ids:
@@ -209,7 +287,7 @@ class Memory:
         生成期间用户又发来的消息（id > after_id）会被挪到回复后面，
         这样历史顺序和 Telegram 里看到的一致，下一轮也能正确识别它们未被回复。"""
         late = self.db.execute(
-            "SELECT role, content, ts, bubbles, excluded FROM messages "
+            "SELECT role, content, ts, bubbles, excluded, image, tg_msg_id, edited, id FROM messages "
             "WHERE chat_id=? AND id>? ORDER BY id",
             (chat_id, after_id),
         ).fetchall()
@@ -217,10 +295,10 @@ class Memory:
         try:
             self.db.execute("DELETE FROM messages WHERE chat_id=? AND id>?", (chat_id, after_id))
             new_id = self.add(chat_id, "assistant", content, bubbles=bubbles)
-            for role, c, ts, b, ex in late:
-                mid = self.add(chat_id, role, c, ts, bubbles=b)
-                if ex:
-                    self.db.execute("UPDATE messages SET excluded=1 WHERE id=?", (mid,))
+            for role, c, ts, b, ex, img, tg, ed, old_id in late:
+                mid = self.add(chat_id, role, c, ts, bubbles=b, image=img, tg_msg_id=tg)
+                self.db.execute("UPDATE messages SET excluded=?, edited=? WHERE id=?", (ex, ed, mid))
+                self.db.execute("UPDATE message_meta SET msg_id=? WHERE msg_id=?", (mid, old_id))
             self.db.execute("COMMIT")
         except Exception:
             self.db.execute("ROLLBACK")
