@@ -300,10 +300,14 @@ function setBox(who, ja, zh, more){
   $("#more").classList.toggle("on", !!more);
 }
 function voiceOn(){ return S.voice && S.tts; }
+// 语音地址带上内容指纹：浏览器按 URL 缓存 24 小时，清库后消息编号会重复，
+// 不带指纹的话会播出上一个数据库里同编号消息的旧语音
+function audioKey(msg, i){ const it = msg.meta?.items?.[i] || {};
+  return hash([msg.bubbles[i], it.expr || "", JSON.stringify(it.segs || []), msg.meta?.temper >= 3 ? 1 : 0].join("|")).toString(36); }
 function fetchAudio(msg, i){
   // 每个气泡的语音只请求一次；服务器那边按顺序交给家里的电脑合成
   msg._audio ||= [];
-  if (!msg._audio[i]) msg._audio[i] = fetch(`${BASE}api/tts/${msg.id}/${i}.mp3`, {credentials:"same-origin"})
+  if (!msg._audio[i]) msg._audio[i] = fetch(`${BASE}api/tts/${msg.id}/${i}.mp3?v=${audioKey(msg, i)}`, {credentials:"same-origin"})
       .then(r => { if (!r.ok) throw new Error(r.status);
                    (msg._marks ||= [])[i] = (r.headers.get("X-Seg-Marks") || "").split(",").filter(Boolean).map(Number);
                    return r.blob(); })

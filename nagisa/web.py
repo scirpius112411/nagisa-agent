@@ -10,6 +10,7 @@ import base64
 import hmac
 import json
 import logging
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -339,9 +340,6 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         # 游戏素材：只给登录后的本人，禁止任何共享缓存（包括 Cloudflare）
         resp.headers["Cache-Control"] = "private, max-age=86400"
         resp.headers["CDN-Cache-Control"] = "no-store"
-        marks = hub.marks(path)
-        if marks:
-            resp.headers["X-Seg-Marks"] = marks
         return resp
 
     # ---------------------------------------------------------------- 语音
@@ -362,6 +360,8 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         meta = mem.get_meta([msg_id]).get(msg_id) or {}
         items = meta.get("items") or []
         item = items[idx] if idx < len(items) else None
+        if not re.search(r"[\u3040-\u30ff]", bubbles[idx]):      # 没有假名（模型误答成中文等）：日语模型念出来是乱码，不合成
+            return web.json_response({"error": "not_japanese"}, status=422)
         path = await hub.get_for(cfg.tts_char, bubbles[idx], item, meta.get("temper") or 0, timeout=90)
         if path is None:
             return web.json_response({"error": "offline" if not hub.online() else "timeout"},
