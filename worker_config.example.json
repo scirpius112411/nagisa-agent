@@ -1,11 +1,13 @@
 {
-  "server": "http://127.0.0.1:8780/<WEB_SECRET_PATH>",
-  "token": "<TTS_WORKER_TOKEN>",
+  "python": "C:/path/to/sbv2-venv/Scripts/python.exe",
+  "servers": [
+    {"name": "ao", "server": "https://example.com/<WEB_SECRET_PATH>", "token": "<TTS_WORKER_TOKEN>"}
+  ],
   "device": "cpu",
   "threads": 0,
-  "params": { "noise": 0.4, "noise_w": 0.6, "sdp_ratio": 0.2 },
+  "params": {"noise": 0.4, "noise_w": 0.6, "sdp_ratio": 0.2},
   "models": {
-    "nagisa": {
+    "ao": {
       "model": "<path>/model.safetensors",
       "config": "<path>/config.json",
       "style_vectors": "<path>/style_vectors.npy"

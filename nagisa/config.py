@@ -81,7 +81,10 @@ class Config:
     def load(cls) -> "Config":
         root = Path(os.environ.get("NAGISA_HOME", Path(__file__).resolve().parent.parent))
         _load_dotenv(root / ".env")
-        e = os.environ.get
+        def e(key: str, default=None):
+            """空值（.env 里写了 KEY= 但没填）按没设置处理，用默认值。"""
+            v = os.environ.get(key)
+            return v if v not in (None, "") else default
 
         provider = e("LLM_PROVIDER", "openai").lower()
         default_base = {
@@ -94,8 +97,8 @@ class Config:
         if not model:
             raise SystemExit("LLM_MODEL 未设置")
         token = e("TG_TOKEN", "")
-        if not token:
-            raise SystemExit("TG_TOKEN 未设置")
+        if not token and not e("NAGISA_WEBONLY"):
+            raise SystemExit("TG_TOKEN 未设置（只用网页的话用 python -m nagisa.webonly 启动）")
 
         data_dir = Path(e("DATA_DIR", str(root / "data")))
         data_dir.mkdir(parents=True, exist_ok=True)

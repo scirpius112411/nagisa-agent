@@ -4,6 +4,7 @@
 用独立的 .env 和 DATA_DIR，不要指向服务器上正在用的数据库。
 """
 import asyncio
+import os
 import logging
 import sys
 
@@ -16,6 +17,7 @@ from .memory import Memory
 async def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    os.environ.setdefault("NAGISA_WEBONLY", "1")       # 网页模式不需要 TG_TOKEN
     cfg = Config.load()
     llm = LLM(cfg.llm_provider, cfg.llm_base_url, cfg.llm_api_key, cfg.llm_proxy, thinking=cfg.llm_thinking)
     mem = Memory(cfg.data_dir / "nagisa.db")
