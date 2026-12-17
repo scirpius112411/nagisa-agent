@@ -19,30 +19,38 @@
 
 ## 快速开始
 
-### 服务器（Debian / Ubuntu，一键部署）
+### 服务器（Debian / Ubuntu）
 
 ```bash
 git clone https://github.com/<you>/nagisa-agent.git
 cd nagisa-agent
-sudo bash deploy.sh
+sudo bash nagisa.sh
 ```
 
-按提示选角色模板、模型、API Key、网页密码，脚本会装好依赖、生成配置、注册 systemd 服务并启动。1 核 1G 的小 VPS 可以同时跑好几个角色（每个约 60–100MB 内存）。再加一个角色就再运行一次 `sudo bash deploy.sh <名字>`。
+打开的是一个菜单，每一项单独做、随时回来改，不是一条流水线跑到底：
 
-部署完用 `nagisa-agent` 管理：
+```
+  1) 安装 / 重装运行环境          装依赖、建 Python 环境（可以自选安装目录）
+  2) 新建角色                    模板或自己的 prompt 目录、模型和 API Key、安全入口、密码、端口、要不要开机自启
+  3) 修改角色配置                 换模型、改安全入口、改密码、改端口、切换 Telegram / 只开网页……
+  4) 语音                        在本机装 Style-Bert-VITS2 并填声音模型路径，或者给装在别处的 worker 生成配置
+  5) 配置 nginx 反代 / HTTPS      新建站点或加进已有站点，可选 Let's Encrypt
+  6) 开机自启 开/关
+  7) 启动 / 停止 / 日志 / 网页地址
+  8) 备份    9) 更新程序    10) 移除角色
+```
+
+装好以后在任何目录输入 `nagisa-agent` 就能回到这个菜单。也可以不进菜单直接用命令：
 
 ```bash
 nagisa-agent list                  # 所有角色、状态、端口
-nagisa-agent logs ao -f            # 看日志
+nagisa-agent logs ao -f            # 实时日志
 sudo nagisa-agent restart ao
-sudo nagisa-agent password ao      # 改网页密码
-sudo nagisa-agent backup all       # 备份数据库和配置
-sudo nagisa-agent update           # git pull + 更新 + 重启（会先备份旧程序）
-sudo nagisa-agent worker ao        # 生成语音 worker 的配置片段
-nagisa-agent admin ao list         # 查看 / 排除测试消息等，见 nagisa/admin.py
+sudo nagisa-agent backup all       # 备份数据库和配置（在线备份，不用停服务）
+sudo nagisa-agent update           # git pull + 同步 + 重启（会先备份旧程序）
 ```
 
-网页只监听 127.0.0.1，对外请用 nginx 反代（部署完会打印配置片段），建议套 HTTPS。
+同一台机器可以跑多个角色，每个角色一个端口、一份数据库；1 核 1G 的小 VPS 也够用。
 
 ### Windows 本机试用
 
@@ -63,7 +71,8 @@ Set-ExecutionPolicy -Scope Process Bypass
 ## 语音（可选）
 
 1. 准备 Style-Bert-VITS2 环境和你自己训练的模型（JP-Extra）。
-2. 复制 `worker_config.example.json` 为 `worker_config.json`，填模型路径；`servers` 里每个角色一项（`nagisa-agent worker <名字>` 会给出地址和 token）。
+2. worker 和网页在同一台服务器上：菜单 4 → 1，按提示填模型路径就行，配置会自动生成。
+   worker 在别的电脑上：复制 `worker_config.example.json` 为 `worker_config.json`，填模型路径；`servers` 里每个角色一项（菜单 4 → 2 会给出地址和 token）。
 3. 运行：`<sbv2-venv>/bin/python -E tts_worker.py worker_config.json`
 
 worker 主动连服务器，所以放在家里的电脑上也行，不需要公网 IP。
@@ -81,7 +90,7 @@ worker 主动连服务器，所以放在家里的电脑上也行，不需要公�
 | `facts.md` / `summarize_v2_1.md` | 记忆提取和摘要的规则 |
 | `proactive_topics.json` | 主动消息的话题池 |
 
-然后部署时选这个目录作模板，或直接改实例里的 `prompts/`。
+新建角色时在「模板名或目录」那一步填这个目录的路径，或者直接改实例里的 `prompts/`。
 
 ## 安全
 
