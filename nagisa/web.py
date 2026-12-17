@@ -339,6 +339,9 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         # 游戏素材：只给登录后的本人，禁止任何共享缓存（包括 Cloudflare）
         resp.headers["Cache-Control"] = "private, max-age=86400"
         resp.headers["CDN-Cache-Control"] = "no-store"
+        marks = hub.marks(path)
+        if marks:
+            resp.headers["X-Seg-Marks"] = marks
         return resp
 
     # ---------------------------------------------------------------- 语音
@@ -358,9 +361,8 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
             raise web.HTTPNotFound()
         meta = mem.get_meta([msg_id]).get(msg_id) or {}
         items = meta.get("items") or []
-        expr = items[idx].get("expr", "normal") if idx < len(items) else "normal"
-        if expr == "angry" and (meta.get("temper") or 0) >= 3: expr = "angry_max"
-        path = await hub.get(cfg.tts_char, bubbles[idx], expr, timeout=90)
+        item = items[idx] if idx < len(items) else None
+        path = await hub.get_for(cfg.tts_char, bubbles[idx], item, meta.get("temper") or 0, timeout=90)
         if path is None:
             return web.json_response({"error": "offline" if not hub.online() else "timeout"},
                                      status=503)
@@ -368,6 +370,9 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         resp = web.FileResponse(path, headers={"Content-Type": ctype})
         resp.headers["Cache-Control"] = "private, max-age=86400"
         resp.headers["CDN-Cache-Control"] = "no-store"
+        marks = hub.marks(path)
+        if marks:
+            resp.headers["X-Seg-Marks"] = marks
         return resp
 
     def worker_ok(req: web.Request) -> bool:
@@ -388,7 +393,8 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         if (req.content_length or 0) > MAX_AUDIO:
             return web.json_response({"error": "too large"}, status=413)
         data = await req.read()
-        ok = hub.complete(req.match_info["jid"], data if req.query.get("error") is None else None)
+        ok = hub.complete(req.match_info["jid"], data if req.query.get("error") is None else None,
+                          req.query.get("marks", "")[:200])
         return web.json_response({"ok": ok})
 
     async def tts_status(req: web.Request):

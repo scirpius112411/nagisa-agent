@@ -63,9 +63,42 @@ class TTSHub:
                 return p
         return self.cache / f"{h}.mp3"
 
-    async def get(self, char: str, text: str, expr: str, timeout: float = 40) -> Path | None:
+    async def get_for(self, char: str, text: str, item: dict | None, temper: float = 0,
+                      timeout: float = 40) -> Path | None:
+        """按标注取语音：气泡中途换表情（segs）时分段合成，每段用自己的语气。网页和 bot 预热都走这里，缓存键一致。"""
+        def fix(e):
+            e = e or "normal"
+            return "angry_max" if e == "angry" and temper >= 3 else e
+        item = item or {}
+        cuts = [s for s in (item.get("segs") or []) if isinstance(s, dict) and 0 < int(s.get("i", 0)) < len(text)]
+        if not cuts:
+            return await self.get(char, text, fix(item.get("expr")), timeout)
+        parts, start, expr = [], 0, item.get("expr")
+        for s in sorted(cuts, key=lambda s: s["i"]):
+            parts.append((text[start:s["i"]], fix(expr))); start, expr = int(s["i"]), s.get("expr")
+        parts.append((text[start:], fix(expr)))
+        parts = [(t, e) for t, e in parts if t.strip()]
+        return await self.get(char, text, parts[0][1], timeout, parts=parts if len(parts) > 1 else None)
+
+    def marks(self, p: Path) -> str:
+        """分段音频里每段的起始秒数（逗号分隔）；没有就是空串。"""
+        m = p.with_suffix(".marks")
+        return m.read_text().strip() if m.is_file() else ""
+
+    async def get(self, char: str, text: str, expr: str, timeout: float = 40,
+                  parts: list[tuple[str, str]] | None = None) -> Path | None:
         """返回音频文件路径；worker 离线或超时返回 None。"""
-        h, style, weight = self.key(char, text, expr)
+        if parts:
+            spec = []
+            for t, e in parts:
+                st, w = STYLE_MAP.get(e or "normal", STYLE_MAP["normal"])
+                spec.append({"text": t, "style": st, "weight": w})
+            raw = f"{self.version}|{char}|segs|" + "|".join(f"{x['style']}:{x['weight']}:{x['text']}" for x in spec)
+            h = hashlib.sha1(raw.encode()).hexdigest()[:24]
+            style, weight = spec[0]["style"], spec[0]["weight"]
+        else:
+            h, style, weight = self.key(char, text, expr)
+            spec = None
         p = self.path(h)
         if p.is_file():
             return p
@@ -75,8 +108,10 @@ class TTSHub:
         if fut is None:
             fut = asyncio.get_running_loop().create_future()
             self.pending[h] = fut
-            await self.queue.put({"hash": h, "char": char, "text": text,
-                                  "style": style, "weight": weight, "t": time.time()})
+            job = {"hash": h, "char": char, "text": text, "style": style, "weight": weight, "t": time.time()}
+            if spec:
+                job["parts"] = spec          # 旧 worker 不认识这个字段，会整句合成，照样能用
+            await self.queue.put(job)
         try:
             await asyncio.wait_for(asyncio.shield(fut), timeout)
         except asyncio.TimeoutError:
@@ -101,9 +136,9 @@ class TTSHub:
             return await self.next_job(1)
         jid = str(next(self._ids))
         self.jobs[jid] = job
-        return {"id": jid, **{k: job[k] for k in ("char", "text", "style", "weight")}}
+        return {"id": jid, **{k: job[k] for k in ("char", "text", "style", "weight", "parts") if k in job}}
 
-    def complete(self, jid: str, data: bytes | None) -> bool:
+    def complete(self, jid: str, data: bytes | None, marks: str = "") -> bool:
         self.last_seen = time.time()
         job = self.jobs.pop(jid, None)
         if job is None:
@@ -114,6 +149,8 @@ class TTSHub:
             tmp = final.with_suffix(".tmp")
             tmp.write_bytes(data)
             tmp.replace(final)
+            if marks and job.get("parts") and all(_isnum(x) for x in marks.split(",")):
+                final.with_suffix(".marks").write_text(marks)
         else:
             log.warning("TTS 任务 %s 返回的不是音频（%s 字节），丢弃", jid, len(data or b""))
         self._resolve(job["hash"])
@@ -136,6 +173,7 @@ class TTSHub:
             f = files.pop(0)
             total -= f.stat().st_size
             f.unlink(missing_ok=True)
+            f.with_suffix(".marks").unlink(missing_ok=True)
 
 
 def _is_mp3(data: bytes | None) -> bool:
@@ -148,3 +186,10 @@ def _is_mp3(data: bytes | None) -> bool:
 
 
 
+
+
+def _isnum(x: str) -> bool:
+    try:
+        return 0 <= float(x) < 600
+    except ValueError:
+        return False

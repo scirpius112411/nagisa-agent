@@ -288,7 +288,9 @@ function fetchAudio(msg, i){
   // 每个气泡的语音只请求一次；服务器那边按顺序交给家里的电脑合成
   msg._audio ||= [];
   if (!msg._audio[i]) msg._audio[i] = fetch(`${BASE}api/tts/${msg.id}/${i}.mp3`, {credentials:"same-origin"})
-      .then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+      .then(r => { if (!r.ok) throw new Error(r.status);
+                   (msg._marks ||= [])[i] = (r.headers.get("X-Seg-Marks") || "").split(",").filter(Boolean).map(Number);
+                   return r.blob(); })
       .then(b => URL.createObjectURL(b))
       .catch(() => { msg._audio[i] = null; return null; });   // 失败不缓存，下次点 ▶ 或重看时再试
   return msg._audio[i];
@@ -301,7 +303,7 @@ function enqueue(msg){
 }
 function next(){
   player.pause();
-  if (S.typing) { clearTimeout(S.typing.timer); $("#box").classList.remove("typing"); $("#ja").textContent = S.typing.full; S.typing = null;
+  if (S.typing) { clearTimeout(S.typing.timer); $("#box").classList.remove("typing"); $("#ja").textContent = S.typing.full; S.typing = null; if (S.cur?.segTo && S.cur.audio !== "playing") S.cur.segTo(1e9);
                   $("#more").classList.toggle("on", S.queue.length > 0); return; }
   const it = S.queue.shift();
   if (!it) { S.showing = false; $("#sprite-wrap").classList.remove("talk"); $("#more").classList.remove("on"); return; }
@@ -319,14 +321,27 @@ function next(){
       player.play().catch(() => { cur.audio = "none"; advanceLater(); });
     });
   }
-  showSprite(meta?.expr, msg.meta?.temper || 0);
+  const temper = msg.meta?.temper || 0, segs = (meta?.segs || []).slice().sort((a,b)=>a.i-b.i);
+  let segAt = 0; cur.segs = segs;
+  // 句中换表情：有语音时按播放进度（字数比例）切，没有语音时按打字位置切
+  const segTo = (pos) => { while (segAt < segs.length && pos >= segs[segAt].i) { showSprite(segs[segAt].expr, temper); segAt++; } };
+  cur.segTo = segTo;
+  showSprite(meta?.expr, temper);
   setBox("char", "", meta?.t || "", false);
   $("#sprite-wrap").classList.add("talk");
+  player.ontimeupdate = !segs.length ? null : () => {
+    if (S.cur !== cur || cur.audio !== "playing" || !player.duration) return;
+    const mk = msg._marks?.[i] || [];
+    if (mk.length === segs.length + 1) {               // 分段合成：按每段真实起点切，精确同步
+      let k = 0; while (k < segs.length && player.currentTime >= mk[k + 1] - 0.05) k++;
+      if (k) segTo(segs[k - 1].i);
+    } else segTo(Math.floor(player.currentTime / player.duration * msg.bubbles[i].length));
+  };
   typeOut(msg.bubbles[i], () => {
     $("#sprite-wrap").classList.remove("talk");
     $("#more").classList.toggle("on", S.queue.length > 0);
     advanceLater();
-  });
+  }, (n) => { if (cur.audio !== "playing") segTo(n); });
 }
 function advanceLater(){
   // 自动前进：语音播完再翻页；没有语音就按字数停留。点击对话框随时跳过
@@ -341,13 +356,13 @@ function advanceLater(){
 }
 // 打字节奏：先「入力中…」停顿一下，再逐字出现；标点处多停一拍，像真人一边想一边打
 const TYPE = {think: [500, 2500], perChar: 95, jitter: 0.35, comma: 260, stop: 480};
-function typeOut(text, done){
+function typeOut(text, done, onChar){
   const el = $("#ja"); let n = 0; el.textContent = "";
   $("#box").classList.add("typing");
   const think = Math.min(TYPE.think[1], TYPE.think[0] + text.length * 22);
   const step = () => {
     if (n === 0) $("#box").classList.remove("typing");
-    n += 1; el.textContent = text.slice(0, n);
+    n += 1; el.textContent = text.slice(0, n); if (onChar) onChar(n);
     if (n >= text.length) { S.typing = null; done(); return; }
     const ch = text[n - 1];
     let d = TYPE.perChar * (1 + (Math.random() * 2 - 1) * TYPE.jitter);

@@ -262,14 +262,18 @@ class Character:
                     system_static="あなたは JSON だけを出力する翻訳・注釈ツールです。",
                     system_dynamic="",
                     messages=[Msg("user", prompt + (_STRICT.replace("{lang}", lang_name) if attempt else ""))],
-                    max_tokens=800, temperature=0.2,
+                    max_tokens=1000, temperature=0.2,
                 )
                 items = []
                 for it in _json_obj(raw).get("items", [])[: len(bubbles)]:
                     if not isinstance(it, dict):
                         continue
                     expr = it.get("expr") if it.get("expr") in allowed else "normal"
-                    items.append({"t": str(it.get("t", "")).strip()[:500], "expr": expr})
+                    item = {"t": str(it.get("t", "")).strip()[:500], "expr": expr}
+                    segs = _parse_segs(bubbles[len(items)], it.get("segs"), allowed, expr)
+                    if segs:
+                        item["segs"] = segs
+                    items.append(item)
             except Exception:
                 log.exception("翻译/表情标注失败")
             if not any(_untranslated(b, it["t"], lang) for b, it in zip(bubbles, items)):
@@ -600,7 +604,24 @@ Persona に書かれた「本気で怒る対象」「笑って流す冗談」の
 JSON だけ：{"level": 0}
 """
 
-_ANNOTATE_TPL = """以下は{char_name}（CLANNAD）がチャットで送った日本語のメッセージです。番号ごとに 1 つの吹き出しです。
+def _parse_segs(text, raw, allowed, first):
+    """[{"from": 原文片段, "expr"}] → [{"i": 字符位置, "expr"}]，找不到或无意义的丢掉。"""
+    if not isinstance(raw, list):
+        return []
+    out, last_i, last_e = [], 0, first
+    for sg in raw[:2]:
+        if not isinstance(sg, dict):
+            continue
+        frag, e = str(sg.get("from", "")).strip(), sg.get("expr")
+        if e not in allowed or e == last_e or len(frag) < 2:
+            continue
+        i = text.find(frag, last_i + 1)
+        if i <= 0 or i >= len(text) - 1:
+            continue
+        out.append({"i": i, "expr": e}); last_i, last_e = i, e
+    return out
+
+_ANNOTATE_TPL = """以下は{char_name}がチャットで送った日本語のメッセージです。番号ごとに 1 つの吹き出しです。
 
 それぞれについて：
 - t：自然な{lang}訳。{char_name}らしい{tone}口調を保つ。説明や注釈は付けない。
@@ -608,8 +629,16 @@ _ANNOTATE_TPL = """以下は{char_name}（CLANNAD）がチャットで送った�
   （smile=穏やかな笑み、happy=はっきり嬉しい/笑う、shy=照れ・恥ずかしい、worried=不安・困惑・ためらい、
     sad=落ち込み・寂しさ、serious=真剣・決意、surprised=驚き、angry=怒り・苛立ち、normal=それ以外）
 
+- segs（省略可）：1 つの吹き出しの途中で気持ちが切り替わるなら付ける（ギャルゲーの立ち絵が台詞の途中で変わるのと同じ）。
+  よくある切り替わり：驚き→照れ、困惑→怒り、強がり→本音（照れ・寂しさ）、ツッコミ→笑い、「……」や「っ」「もう！」の後で態度が変わる所。
+  例：「えっと……って、それ本当！？」→ expr は worried、segs は「って、それ本当」から surprised。
+  例：「はあ？　なんで勝手にもらってくるのよ。」→ expr は surprised、segs は「なんで勝手に」から angry。
+  形式：[{"from": "切り替わる位置から始まる原文の一部（そのまま 4〜10 文字）", "expr": "..."}]
+  - expr はその吹き出しの最初の表情。segs は 2 つ目以降の表情だけ。1 吹き出しにつき最大 2 個。
+  - 同じ気持ちが続く吹き出しには付けない。目安：全体の 3 割前後の吹き出しにだけ付く。
+
 JSON だけを出力：
-{"items": [{"t": "...", "expr": "..."}, ...]}
+{"items": [{"t": "...", "expr": "...", "segs": [...]}, ...]}
 
 【メッセージ】
 {bubbles}
