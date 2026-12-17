@@ -42,6 +42,7 @@ assets/
 - `face: "front"`：正脸的 normal，用作兜底。
 - `intensity: 2`：更激动的怒气立绘，怒气最高级时优先用。
 - `outfits.rotation`：每天按日期轮换服装；不写的话按「工作日白天穿 uniform，其余时间 casual」。
+- `fallback`（可选）：某个表情没有立绘时按顺序找替代，例如 `"smile": [{"expr": "normal", "name": "cgng10"}, {"expr": "happy", "intensity": 1}]`；`name` 按前缀匹配，其他字段按相等匹配。
 - 图片推荐 webp，透明背景。
 
 ## bg/manifest.json

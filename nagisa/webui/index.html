@@ -234,19 +234,35 @@ function buildPools(){
       (pools[a.expr] ||= []).push(e);
     }
 }
-// 原作没有「睁眼微笑」，shy 只有侧脸：在这里补映射
-const FALLBACK = {normal:[["normal",e=>e.face==="front"]]};
+// 某个表情没有立绘时按顺序找替代。manifest 里可以写 "fallback" 覆盖，例如
+//   "fallback": {"smile": [{"expr":"normal","name":"cgng10"}, {"expr":"happy","intensity":1}]}
+// 条件里 name 按前缀匹配，其他字段按相等匹配
+const FALLBACK = {
+  normal: [{expr:"normal", face:"front"}],
+  smile:  [{expr:"smile"}, {expr:"happy", intensity:1}, {expr:"normal", face:"front"}],
+  happy:  [{expr:"happy"}, {expr:"smile"}],
+  shy:    [{expr:"shy"}, {expr:"worried"}],
+  angry:  [{expr:"angry"}, {expr:"serious"}],
+};
 const OUTFITS = {uniform:["uniform","uniform_hand"], casual:["casual_red","casual_sweater"]};
-function outfit(){ const t=nowParts(), rot=S.sprites?.outfits?.rotation;
-  if (rot && rot.length) return rot[hash(t.date)%rot.length];   // manifest 里自带的服装轮换（夏日口袋：暑假，没有上学日）
-  const weekday=!(["Sat","Sun"].includes(t.wd)); return weekday && t.hour>=7 && t.hour<17 ? OUTFITS.uniform : [OUTFITS.casual[hash(t.date)%2]]; }
+function match(e, cond){ return Object.entries(cond).every(([k,v]) => k==="expr" ? true : k==="name" ? e.name.startsWith(v) : e[k]===v); }
+function outfit(){ const t=nowParts(), o=S.sprites?.outfits || {}, have=Object.keys(S.sprites?.sets || {});
+  let pref;
+  if (o.rotation && o.rotation.length) pref = o.rotation[hash(t.date)%o.rotation.length];   // manifest 自带的服装轮换
+  else { const weekday=!(["Sat","Sun"].includes(t.wd)), school = weekday && t.hour>=7 && t.hour<17;
+         pref = school ? (o.school || OUTFITS.uniform) : (o.home || [OUTFITS.casual[hash(t.date)%2]]); }
+  pref = pref.filter(x => have.includes(x));
+  return pref.length ? pref : have;                    // 没有对应服装就不限制
+}
 function pickSprite(expr){
-  let cands = [], preferred = outfit();
-  for (const [ex, filt] of (FALLBACK[expr] || [[expr]]))
-    cands = cands.concat((pools[ex]||[]).filter(filt || (()=>true)).filter(e=>preferred.includes(e.set)));
-  if (!cands.length) cands = (pools[expr]||[]).filter(e=>preferred.includes(e.set));
-  if (!cands.length) cands = (pools.normal||[]).filter(e => e.face==="front" && preferred.includes(e.set));
+  const preferred = outfit(), rules = S.sprites?.fallback?.[expr] || FALLBACK[expr] || [{expr}];
+  const inSet = e => preferred.includes(e.set);
+  let cands = [];
+  for (const r of rules) { cands = (pools[r.expr]||[]).filter(e => match(e, r) && inSet(e)); if (cands.length) break; }
+  if (!cands.length) for (const r of rules) { cands = (pools[r.expr]||[]).filter(e => match(e, r)); if (cands.length) break; }
+  if (!cands.length) cands = (pools.normal||[]).filter(e => e.face==="front" && inSet(e));
   if (!cands.length) cands = (pools.normal||[]).filter(e => e.face==="front");
+  if (!cands.length) cands = pools.normal || [];
   if (!cands.length) return null;
   if (S.curSprite && cands.length > 1) { const f = cands.filter(c => c.name !== S.curSprite.name); if (f.length) cands = f; }
   return cands[Math.floor(Math.random()*cands.length)];

@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import itertools
 import os
+import re
 import logging
 import time
 from pathlib import Path
@@ -30,6 +31,39 @@ STYLE_MAP = {
     "angry":     ("angry", 3.0),
     "angry_max": ("angry", float(os.environ.get("TTS_ANGRY_MAX_WEIGHT", "3.0"))),      # 杏专用
 }
+
+# 人名读音：pyopenjtalk 的词典不认识 CLANNAD 角色名（「杏」会读成 あんず）。
+# 只改送去合成的文本，屏幕上照样显示汉字。改了这张表，相关句子的缓存键会跟着变，自动重新合成。
+READINGS = [
+    (r"杏(?![仁子])", "きょう"),          # 杏仁・杏子（あんず）这类真正的词不动
+    (r"藤林", "ふじばやし"),
+    (r"椋", "りょう"),
+    (r"朋也", "ともや"),
+    (r"岡崎", "おかざき"),
+    (r"春原", "すのはら"),
+    (r"陽平", "ようへい"),
+    (r"智代", "ともよ"),
+    (r"風子", "ふうこ"),
+    (r"伊吹", "いぶき"),
+    (r"公子", "こうこ"),
+    (r"秋生", "あきお"),
+    (r"早苗", "さなえ"),
+    (r"芳野", "よしの"),
+    (r"汐", "うしお"),
+    (r"一ノ瀬", "いちのせ"),
+    (r"宮沢", "みやざわ"),
+    (r"有紀寧", "ゆきね"),
+    (r"幸村", "こうむら"),
+    (r"古河", "ふるかわ"),
+]
+_READINGS = [(re.compile(a), b) for a, b in READINGS]
+
+
+def tts_text(text: str) -> str:
+    for pat, kana in _READINGS:
+        text = pat.sub(kana, text)
+    return text
+
 
 WORKER_TIMEOUT = 90          # 这么久没来领任务就视为离线
 CACHE_LIMIT_BYTES = 500 * 1024 * 1024
@@ -88,7 +122,9 @@ class TTSHub:
     async def get(self, char: str, text: str, expr: str, timeout: float = 40,
                   parts: list[tuple[str, str]] | None = None) -> Path | None:
         """返回音频文件路径；worker 离线或超时返回 None。"""
+        text = tts_text(text)
         if parts:
+            parts = [(tts_text(t), e) for t, e in parts]
             spec = []
             for t, e in parts:
                 st, w = STYLE_MAP.get(e or "normal", STYLE_MAP["normal"])
