@@ -286,11 +286,12 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         if not row:
             return web.json_response({"error": "id"}, status=404)
         existing = mem.get_meta([msg_id]).get(msg_id)
-        if existing:
+        lang = mem.get_settings(chat).get("reply_lang", "zh")
+        if existing and (row[1] != "assistant" or existing.get("lang", lang) == lang):
             return web.json_response({"id": msg_id, "meta": existing})
-        if row[1] == "assistant":
+        if row[1] == "assistant":           # 没有翻译，或者翻译语言换了：重新翻译（表情保持不变）
             bubbles = [b for b in row[2].split("\n\n") if b.strip()]
-            meta = await char.annotate(msg_id, bubbles, EXPRS)
+            meta = await char.annotate(msg_id, bubbles, EXPRS, keep=existing)
         else:
             meta = await char.translate_user_message(chat, msg_id, row[2]) or {}
         return web.json_response({"id": msg_id, "meta": meta})
@@ -430,6 +431,10 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
     # worker 接口：不走 Cookie，用 Bearer 令牌
     app.router.add_get(base + "/worker/next", worker_next)
     app.router.add_post(base + r"/worker/result/{jid:\d+}", worker_result)
+    # QQ 协议端（NapCat 等）的反向 WebSocket：用 QQ_ONEBOT_TOKEN 鉴权
+    qq = getattr(char, "qq", None)
+    if qq is not None:
+        app.router.add_get(base + "/onebot", qq.handle_ws)
     return app
 
 

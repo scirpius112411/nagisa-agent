@@ -35,6 +35,9 @@ button{font:inherit;color:inherit}
 .chip{border:1px solid var(--panel-edge);background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
   border-radius:999px;padding:7px 13px;font-size:13px;letter-spacing:.04em;cursor:pointer}
 .chip[aria-pressed="false"]{opacity:.55}
+#sel-lang{appearance:none;-webkit-appearance:none;color:inherit;font:inherit;padding-right:10px;cursor:pointer}
+#sel-lang option{color:#000}
+body.no-zh #sel-lang{opacity:.4}
 #clock{margin-right:auto;font-size:12px;color:var(--ink-dim);padding:8px 4px;text-shadow:0 1px 3px rgba(0,0,0,.6)}
 
 /* dialogue */
@@ -119,7 +122,10 @@ body.no-zh .entry .zh{display:none}
   <div id="top">
     <span id="clock"></span>
     <button class="chip" id="btn-voice" aria-pressed="true" title="ボイス">♪</button>
-    <button class="chip" id="btn-zh" aria-pressed="true" title="中文翻译">訳</button>
+    <button class="chip" id="btn-zh" aria-pressed="true" title="翻译开关">訳</button>
+    <select class="chip" id="sel-lang" title="翻译成">
+      <option value="zh">中</option><option value="en">EN</option>
+    </select>
     <button class="chip" id="btn-log" title="履歴">Log</button>
     <button class="chip" id="btn-out" title="ログアウト">⏻</button>
   </div>
@@ -477,6 +483,14 @@ $("#btn-voice").onclick = () => {
   try { localStorage.setItem("ng_voice", S.voice ? "1" : "0"); } catch {}
   renderVoiceBtn();
 };
+$("#sel-lang").onchange = async ev => {
+  const lang = ev.target.value;
+  try { await api("settings", {method:"POST", body: JSON.stringify({reply_lang: lang})}); } catch { return; }
+  S.lang = lang;
+  // 最近 8 条换成新语言重新翻译（表情不变）；更早的履历保留原来的语言
+  const recent = S.messages.filter(m => m.role === "assistant" && m.meta && m.meta.lang !== lang).slice(-8);
+  for (const m of recent) { m._annotating = false; await annotateLater(m); }
+};
 $("#btn-zh").onclick = () => {
   S.zh = !S.zh; document.body.classList.toggle("no-zh", !S.zh);
   $("#btn-zh").setAttribute("aria-pressed", String(S.zh));
@@ -539,6 +553,7 @@ async function boot(){
   try { S.zh = localStorage.getItem("ng_zh") !== "0"; S.voice = localStorage.getItem("ng_voice") !== "0"; } catch {}
   document.body.classList.toggle("no-zh", !S.zh); $("#btn-zh").setAttribute("aria-pressed", String(S.zh));
   const st = await api("state");
+  api("settings").then(x => { S.lang = x.reply_lang || "zh"; $("#sel-lang").value = S.lang; }).catch(() => {});
   S.sprites = st.sprites; S.bg = st.bg; S.char = st.char || S.char; S.tts = !!st.tts; document.title = S.char.name; renderVoiceBtn(); buildPools();
   addMessages(st.messages, {play:false});
   S.lastId = Math.max(S.lastId, st.last_id || 0);

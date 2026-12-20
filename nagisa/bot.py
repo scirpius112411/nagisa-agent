@@ -222,6 +222,17 @@ class NagisaBot:
             else:
                 await msg.answer("[System] 用法：/lang reply zh|en　/lang mine ja|en|zh|off")
 
+        @r.edited_message(F.text)
+        async def on_edited(msg: Message):
+            """你在 Telegram 里改了自己发的消息：同步改记录（不重新生成她的回复）。"""
+            if not self._allowed(msg):
+                return
+            hit = self.mem.by_tg_id(msg.chat.id, msg.message_id)
+            if not hit or hit[1]:            # 找不到，或者已经压进摘要了
+                return
+            self.mem.edit_message(msg.chat.id, hit[0], msg.text, "telegram", drop_replies=False)
+            asyncio.create_task(self.char.translate_user_message(msg.chat.id, hit[0], msg.text))
+
         @r.message(F.text.startswith("/"))
         async def unknown_cmd(msg: Message):
             if self._allowed(msg):
@@ -243,7 +254,8 @@ class NagisaBot:
             content = _describe(msg)
             if content is None:
                 return
-            uid = self.mem.add(msg.chat.id, "user", content, msg.date.timestamp())
+            uid = self.mem.add(msg.chat.id, "user", content, msg.date.timestamp(), tg_msg_id=msg.message_id)
+            self.mem.set_state(msg.chat.id, "seen_tg", 1.0)
             if msg.text:    # 纯文字才翻译；贴图/图片等描述性文本不翻译
                 asyncio.create_task(self.char.translate_user_message(msg.chat.id, uid, content))
             self._schedule(msg.chat.id)
@@ -283,6 +295,16 @@ class NagisaBot:
         with contextlib.suppress(Exception):
             await self.char.maintain(chat_id)
 
+    def _proactive_via_qq(self, chat_id: int) -> bool:
+        """主动消息发哪边：PROACTIVE_CHANNEL=qq / telegram；auto 时看你最近在哪边说过话。QQ 没连上就退回 Telegram。"""
+        qq = getattr(self.char, "qq", None)
+        if qq is None or not qq.online or chat_id != self.cfg.qq_chat_id:
+            return False
+        ch = self.cfg.proactive_channel
+        if ch in ("qq", "telegram"):
+            return ch == "qq"
+        return self.mem.get_state(chat_id, "seen_qq")[1] > self.mem.get_state(chat_id, "seen_tg")[1]
+
     async def _send_bubbles(self, chat_id: int, bubbles: list[str]) -> None:
         for i, b in enumerate(bubbles):
             if i > 0:
@@ -300,7 +322,7 @@ class NagisaBot:
             from .web import start_web
             web_runner = await start_web(self.char, self.hub)
         try:
-            await self.dp.start_polling(self.bot, allowed_updates=["message"])
+            await self.dp.start_polling(self.bot, allowed_updates=["message", "edited_message"])
         finally:
             if web_runner is not None:
                 await web_runner.cleanup()
@@ -350,9 +372,13 @@ class NagisaBot:
             if not enabled_now or not bubbles:
                 self.mem.finish_proactive(chat_id, event_key, content, False)
                 return
-            # 和普通回复走同一个发送器：按气泡发，带打字间隔
-            await self._send_bubbles(chat_id, bubbles)
-            msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
+            # 和普通回复走同一个发送器：按气泡发，带打字间隔。发到 QQ 还是 Telegram 见 _proactive_via_qq
+            if self._proactive_via_qq(chat_id):
+                msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
+                await self.char.qq.send_bubbles(msg_id, bubbles)
+            else:
+                await self._send_bubbles(chat_id, bubbles)
+                msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
             self.mem.add_daily_event(chat_id, datetime.now(self.char.tz).date().isoformat(),
                                      "proactive", content, "proactive", msg_id)
             self.mem.finish_proactive(chat_id, event_key, content, True)

@@ -21,7 +21,7 @@ SRC_DEFAULT="$(dirname "$SELF")"
 c()    { printf '\033[%sm%s\033[0m' "$1" "$2"; }
 say()  { echo "$(c '1;36' '==>') $*"; }
 ok()   { echo "$(c '1;32' ' ✓ ') $*"; }
-warn() { echo "$(c '1;33' ' ! ') $*"; }
+warn() { echo "$(c '1;33' ' ! ') $*" >&2; }
 err()  { echo "$(c '1;31' ' ✗ ') $*" >&2; }
 die()  { err "$*"; exit 1; }
 ask()  { local p="$1" d="${2:-}" v=""; read -r -p "$p${d:+ $(c 2 "[$d]")}: " v || true; echo "${v:-$d}"; }
@@ -141,6 +141,24 @@ declare -A T_NAME=( [nagisa]="古河渚" [kyou]="藤林杏" [ao]="空門蒼" [ka
 declare -A T_SHORT=( [nagisa]="渚" [kyou]="杏" [ao]="蒼" [kamome]="鴎" )
 declare -A T_TONE=( [nagisa]="丁寧で少し控えめな" [kyou]="勝ち気で姉御肌な" [ao]="ツンとして早とちりな" [kamome]="お嬢様風でいたずらっぽい" )
 
+PROMPT_FILES=(persona_v2_1.md canon_v2_1.md relationship_v2_1.md agency_v2_1.md facts.md summarize_v2_1.md)
+resolve_prompts() {  # 模板名或目录 → 实际目录
+  local t=$1
+  if [[ -n ${T_DIR[$t]:-} ]]; then echo "$APP/${T_DIR[$t]}"; return 0; fi
+  t=${t%/}
+  [[ -d $t ]] || { err "没有这个模板，也不是目录：$t"; return 1; }
+  [[ -f $t/persona_v2_1.md ]] || { err "$t 里没有 persona_v2_1.md"; return 1; }
+  local f miss=()
+  for f in "${PROMPT_FILES[@]}"; do [[ -f $t/$f ]] || miss+=("$f"); done
+  ((${#miss[@]})) && warn "缺少 ${miss[*]}，会用渚的模板补上（建议之后按你的角色改）"
+  echo "$t"
+}
+install_prompts() {  # 复制人格目录到实例里，缺的文件用渚的模板补
+  local src=$1 dst=$2 f
+  mkdir -p "$dst"; cp -r "$src"/. "$dst"/
+  for f in "${PROMPT_FILES[@]}"; do [[ -f $dst/$f ]] || cp "$APP/nagisa/prompts/$f" "$dst/$f"; done
+}
+
 ask_llm() {  # 交互填写大模型，结果放进全局变量 L_*
   echo "  1) DeepSeek"
   echo "  2) Gemini（OpenAI 兼容接口）"
@@ -189,24 +207,25 @@ new_instance() {
   [[ $name =~ ^[a-z0-9][a-z0-9_-]{0,30}$ ]] || { err "实例名只能用小写字母、数字、- 和 _"; return 1; }
   [[ -f $INST_ROOT/$name/.env ]] && { err "实例 $name 已存在，用「修改角色配置」改它"; return 1; }
 
-  echo; echo "人设：仓库自带 ${!T_DIR[*]}，也可以填你自己的 prompt 目录路径"
-  tpl=$(ask "模板名或目录" "$([[ -n ${T_DIR[$name]:-} ]] && echo "$name" || echo nagisa)")
+  echo; echo "$(c 1 人格文件)：用仓库自带的模板（${!T_DIR[*]}），或者填你自己的人格文件目录（绝对路径）。"
+  echo "  目录里至少要有 persona_v2_1.md；canon / relationship / agency / facts / summarize 缺的会用渚的模板补上。"
+  tpl=$(ask "模板名或人格文件目录" "$([[ -n ${T_DIR[$name]:-} ]] && echo "$name" || echo nagisa)")
   local pdir
-  if [[ -n ${T_DIR[$tpl]:-} ]]; then pdir=$APP/${T_DIR[$tpl]}
-  elif [[ -f $tpl/persona_v2_1.md ]]; then pdir=$tpl
-  else err "既不是模板名，也不是含 persona_v2_1.md 的目录：$tpl"; return 1; fi
+  pdir=$(resolve_prompts "$tpl") || return 1
   cname=$(ask "角色全名" "${T_NAME[$tpl]:-}")
   cshort=$(ask "角色简称（对话框里显示）" "${T_SHORT[$tpl]:-${cname:0:1}}")
   ctone=$(ask "口吻（日语形容，翻译时用）" "${T_TONE[$tpl]:-自然な}")
 
-  echo; echo "  1) 只开网页   2) Telegram bot + 网页"
-  if [[ $(ask "运行方式" "1") == 2 ]]; then
+  echo; echo "$(c 1 聊天渠道)：网页一定会开；Telegram 和 QQ 可以都接、接一个或都不接，记忆共用。"
+  if yesno "接 Telegram 机器人" n; then
     mode=telegram
     tg=$(ask_secret "Telegram bot token（@BotFather 给的）")
+    [[ $tg =~ ^[0-9]+:[A-Za-z0-9_-]+$ ]] || { err "token 格式不对"; return 1; }
     allowed=$(ask "允许聊天的 Telegram 用户 ID（@userinfobot 可查）")
     [[ $allowed =~ ^[0-9]+$ ]] || { err "用户 ID 应该是一串数字"; return 1; }
   else mode=web; fi
-
+  local want_qq=0
+  yesno "接 QQ（NapCat 挂一个小号当作角色本人，能主动找你）" n && want_qq=1
   echo; echo "$(c 1 主对话用的模型)"; ask_llm || return 1
   local m_p=$L_PROVIDER m_b=$L_BASE m_m=$L_MODEL m_k=$L_KEY aux_p="" aux_b="" aux_m="" aux_k=""
   if yesno "翻译 / 表情 / 情绪评分这些辅助调用，要单独用一个（更便宜的）服务商吗" n; then
@@ -225,7 +244,7 @@ new_instance() {
 
   local I=$INST_ROOT/$name
   mkdir -p "$I/data" "$I/assets"
-  cp -r "$pdir" "$I/prompts"
+  install_prompts "$pdir" "$I/prompts"
   echo "$mode" > "$I/mode"
   (umask 077; cat > "$I/.env" <<EOF
 # $cname —— nagisa-agent 生成于 $(date '+%F %T')。可直接编辑，改完 nagisa-agent restart $name
@@ -266,6 +285,7 @@ EOF
   ok "实例 $name 已创建：$I"
   echo "  立绘 / 背景放进 $I/assets/（格式见 ASSETS.md），没有也能聊。"
 
+  ((want_qq)) && { echo; qq_setup "$name"; chown "$SVC_USER:$SVC_USER" "$I/.env"; chmod 600 "$I/.env"; }
   if yesno "开机自动启动" y; then systemctl enable "$(svc "$name")" >/dev/null 2>&1 && ok "已设为开机自启"; fi
   if yesno "现在启动" y; then
     systemctl start "$(svc "$name")"; sleep 3
@@ -276,6 +296,93 @@ EOF
 }
 
 # ---------------------------------------------------------------- 3. 修改配置
+napcat_local() {  # 在本机用 Docker 装 NapCat，并直接写好连回本实例的配置
+  local n=$1 acct dir=/opt/napcat
+  local mem_mb; mem_mb=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+  ((mem_mb < 1800)) && warn "这台机器只有 ${mem_mb}MB 内存，NapCat 加角色可能不够用"
+  if ! command -v docker >/dev/null; then
+    yesno "没有 Docker，现在安装（apt 的 docker.io）" y || return 1
+    apt-get update -qq && apt-get install -y -qq docker.io >/dev/null && systemctl enable --now docker >/dev/null 2>&1 || { err "Docker 安装失败"; return 1; }
+  fi
+  acct=$(ask "小号 QQ 号（给角色用的那个）" "")
+  [[ $acct =~ ^[0-9]{5,12}$ ]] || { err "QQ 号格式不对"; return 1; }
+  mkdir -p "$dir/config" "$dir/qq"
+  local f=$dir/config/onebot11_$acct.json
+  [[ -f $f ]] && cp "$f" "$f.bak-$(date +%Y%m%d-%H%M%S)"
+  URL="ws://127.0.0.1:$(env_get "$n" WEB_PORT)/$(env_get "$n" WEB_SECRET_PATH)/onebot" TOK="$(env_get "$n" QQ_ONEBOT_TOKEN)" \
+  python3 - "$f" <<'EOF'
+import json, os, sys
+p = sys.argv[1]
+c = json.load(open(p)) if os.path.exists(p) else {}
+net = c.setdefault("network", {})
+for k in ("httpServers", "httpSseServers", "httpClients", "websocketServers", "plugins"):
+    net.setdefault(k, [])
+cl = [x for x in net.get("websocketClients", []) if x.get("name") != "nagisa-agent"]
+cl.append({"enable": True, "name": "nagisa-agent", "url": os.environ["URL"], "messagePostFormat": "array",
+           "reportSelfMessage": False, "reconnectInterval": 5000, "token": os.environ["TOK"],
+           "debug": False, "heartInterval": 30000})
+net["websocketClients"] = cl
+c.setdefault("musicSignUrl", ""); c.setdefault("enableLocalFile2Url", False); c.setdefault("parseMultMsg", False)
+json.dump(c, open(p, "w"), ensure_ascii=False, indent=2)
+EOF
+  chmod 600 "$f"
+  if docker ps -a --format '{{.Names}}' | grep -qx napcat; then
+    yesno "已经有一个叫 napcat 的容器，重启它让新配置生效" y && docker restart napcat >/dev/null
+  else
+    say "拉取并启动 NapCat（第一次要下载几百 MB）"
+    docker run -d --name napcat --restart=always --network host -e ACCOUNT="$acct" \
+      -e NAPCAT_UID="$(id -u "$SVC_USER" 2>/dev/null || echo 0)" -e NAPCAT_GID="$(id -g "$SVC_USER" 2>/dev/null || echo 0)" \
+      -v "$dir/config:/app/napcat/config" -v "$dir/qq:/app/.config/QQ" mlikiowa/napcat-docker:latest >/dev/null \
+      || { err "NapCat 启动失败"; return 1; }
+  fi
+  ok "NapCat 已启动（容器名 napcat，用的是 host 网络，直接连本机 127.0.0.1）"
+  echo "  现在用小号的手机 QQ 扫码登录：docker logs -f napcat（二维码在日志里，扫完 Ctrl+C）"
+  echo "  WebUI 也在本机 6099 端口：ssh -L 6099:127.0.0.1:6099 后浏览器打开 http://127.0.0.1:6099/webui"
+  warn "如果这台机器的 6099 端口对外开放，请在防火墙里挡掉，或者在 WebUI 里改成只监听 127.0.0.1"
+}
+
+qq_setup() {  # QQ 私聊：NapCat（OneBot v11）用反向 WebSocket 连到本实例
+  local n=$1 users tok dom
+  echo "  QQ 接入用 NapCat：它登录一个 QQ 号当作角色本人，再连到这里。能主动发消息，看起来就像真人好友。"
+  echo "  $(c 33 注意)：个人号挂协议端不符合腾讯用户协议，可能被风控或封号，请用不重要的小号。"
+  echo "  NapCat 本身要 300–500MB 内存，小内存机器建议装在另一台上，它会主动连过来，不需要开端口。"
+  users=$(ask "允许和她聊天的 QQ 号（你自己的大号；多个用逗号；留空 = 关闭 QQ）" "$(env_get "$n" QQ_ALLOWED_USERS)")
+  if [[ -z $users ]]; then set_env "$n" QQ_ONEBOT_TOKEN ""; set_env "$n" QQ_ALLOWED_USERS ""; ok "已关闭 QQ"; return 0; fi
+  [[ $users =~ ^[0-9]+(,[0-9]+)*$ ]] || { err "QQ 号格式不对"; return 1; }
+  set_env "$n" QQ_ALLOWED_USERS "$users"
+  tok=$(env_get "$n" QQ_ONEBOT_TOKEN); [[ -n $tok ]] || { tok=$(rand 24); set_env "$n" QQ_ONEBOT_TOKEN "$tok"; }
+  echo "  主动消息发到哪边：auto = 你最近在哪边说话就发哪边；qq；telegram"
+  set_env "$n" PROACTIVE_CHANNEL "$(ask "主动消息" "$(env_get "$n" PROACTIVE_CHANNEL | sed 's/^$/auto/')")"
+  if yesno "每轮回复后再发一条语音（需要语音 worker 在线）" n; then set_env "$n" QQ_VOICE on; else set_env "$n" QQ_VOICE off; fi
+  echo
+  echo "  NapCat 装在哪：1) 就装在这台机器（Docker，脚本自动配好连接）  2) 装在别的机器（显示步骤）"
+  if [[ $(ask "选择" "2") == 1 ]]; then
+    napcat_local "$n" || return 1
+  else
+    local dom url; dom=$(cat "$INST_ROOT/$n/nginx_domain" 2>/dev/null)
+    if [[ -n $dom ]]; then url="wss://$dom/$(env_get "$n" WEB_SECRET_PATH)/onebot"
+    else url="ws://<这台机器的地址>:$(env_get "$n" WEB_PORT)/$(env_get "$n" WEB_SECRET_PATH)/onebot"; fi
+    cat <<EOF
+
+  ── 在装 NapCat 的机器上 ──────────────────────────────────
+  1) 用这个脚本的菜单 2 → 接 QQ → 选 1 装在本机（推荐），或手动：
+     docker run -d --name napcat --restart=always -e ACCOUNT=<小号QQ号> \\
+       -p 127.0.0.1:6099:6099 -v /opt/napcat/config:/app/napcat/config \\
+       -v /opt/napcat/qq:/app/.config/QQ mlikiowa/napcat-docker:latest
+  2) 扫码登录：docker logs napcat 里有二维码
+  3) WebUI（ssh -L 6099:127.0.0.1:6099 后打开 http://127.0.0.1:6099/webui）
+     →「网络配置」→ 新建「WebSocket 客户端」：
+       URL：   $url
+       Token： $(env_get "$n" QQ_ONEBOT_TOKEN)
+       消息格式：array　　上报自身消息：关
+  4) 用你的大号加小号为好友，然后私聊它。
+  ───────────────────────────────────────────────────────
+EOF
+    [[ -z $dom ]] && warn "还没配 nginx 反代：建议先做菜单 5，用 wss:// 走 HTTPS"
+  fi
+  ok "QQ 配置已保存，重启后生效"
+}
+
 edit_instance() {
   need_root; local n; n=$(pick_instance) || return 1
   while :; do
@@ -289,6 +396,8 @@ edit_instance() {
     echo "  6) 角色名 / 口吻 / 时区"
     echo "  7) 所有设备强制下线"
     echo "  8) 用编辑器直接改 .env"
+    echo "  9) QQ 私聊（NapCat，当前 $([[ -n $(env_get "$n" QQ_ONEBOT_TOKEN) ]] && echo 已开启 || echo 未开启)）"
+    echo " 10) 换人格文件目录（当前目录会先备份）"
     echo "  0) 返回（改过的项会自动重启实例）"
     local ch changed=0 relink=0; ch=$(ask "选择" "0")
     case $ch in
@@ -308,6 +417,11 @@ edit_instance() {
          set_env "$n" TIMEZONE "$(ask "时区" "$(env_get "$n" TIMEZONE)")"; changed=1 ;;
       7) set_env "$n" WEB_SESSION_SECRET "$(rand 32)"; changed=1; ok "已生效（重启后）" ;;
       8) ${EDITOR:-$(command -v nano || echo vi)} "$INST_ROOT/$n/.env"; changed=1 ;;
+      9) qq_setup "$n" && changed=1 ;;
+      10) local pd; pd=$(resolve_prompts "$(ask "模板名或人格文件目录" "")") && {
+            local bk="$INST_ROOT/$n/prompts.bak-$(date +%Y%m%d-%H%M%S)"; mv "$INST_ROOT/$n/prompts" "$bk"
+            install_prompts "$pd" "$INST_ROOT/$n/prompts"; chown -R "$SVC_USER:$SVC_USER" "$INST_ROOT/$n/prompts"
+            ok "已换成 $pd（旧的在 $bk）"; changed=1; } ;;
       *) break ;;
     esac
     chown "$SVC_USER:$SVC_USER" "$INST_ROOT/$n/.env" "$INST_ROOT/$n/mode"; chmod 600 "$INST_ROOT/$n/.env"
@@ -445,6 +559,14 @@ location /$(env_get "$x" WEB_SECRET_PATH)/ {
     proxy_read_timeout 120s;
     proxy_buffering off;
 }
+location = /$(env_get "$x" WEB_SECRET_PATH)/onebot {
+    proxy_pass http://127.0.0.1:$(env_get "$x" WEB_PORT);
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host \$host;
+    proxy_read_timeout 3600s;
+}
 EOF
     done
   } > "$snip"
@@ -571,7 +693,7 @@ remove_instance() {
 
 ops_menu() {
   local n
-  echo "  1) 启动  2) 停止  3) 重启  4) 看日志  5) 实时日志  6) 网页地址  7) 后台命令（nagisa.admin）  0) 返回"
+  echo "  4) 看日志  5) 实时日志  6) 网页地址  7) 后台命令（nagisa.admin）  0) 返回"
   local ch; ch=$(ask "选择" "0"); [[ $ch == 0 ]] && return 0
   n=$(pick_instance) || return 1
   case $ch in
@@ -588,6 +710,53 @@ ops_menu() {
 }
 
 # ---------------------------------------------------------------- 菜单
+ctl() {  # 启动 / 停止 / 重启：选一个角色或全部，语音 worker 和 NapCat 一起列出来
+  need_root; local act=$1 list=() i=1 x
+  mapfile -t list < <(instances)
+  [[ -f /etc/systemd/system/nagisa-tts.service ]] && list+=("[语音 worker]")
+  command -v docker >/dev/null && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx napcat && list+=("[NapCat]")
+  ((${#list[@]})) || { err "还没有任何角色"; return 1; }
+  for x in "${list[@]}"; do printf '  %d) %s\n' $i "$x"; i=$((i + 1)); done
+  echo "  a) 全部"
+  local ch; ch=$(ask "选择" "a")
+  local pick=()
+  if [[ $ch == a ]]; then pick=("${list[@]}"); else pick=("${list[$((ch - 1))]:-}"); fi
+  for x in "${pick[@]}"; do
+    case $x in
+      "") err "没有这个选项" ;;
+      "[语音 worker]") systemctl "$act" nagisa-tts; echo "  语音 worker：$(systemctl is-active nagisa-tts 2>/dev/null)" ;;
+      "[NapCat]") docker "$act" napcat >/dev/null && echo "  NapCat：$(docker inspect -f '{{.State.Status}}' napcat 2>/dev/null)" ;;
+      *) systemctl "$act" "$(svc "$x")"; sleep 1; echo "  $x：$(state "$x")" ;;
+    esac
+  done
+}
+
+uninstall_all() {
+  need_root
+  echo "$(c 1 完全卸载)：停止并删除所有角色服务、语音 worker、程序和 Python 环境。"
+  echo "  聊天记录、配置、人格文件会先整体备份到 $BK，不会直接删除。"
+  local c; c=$(ask "确认请输入 UNINSTALL" "")
+  [[ $c == UNINSTALL ]] || { warn "已取消"; return 0; }
+  local x
+  for x in $(instances); do systemctl disable --now "$(svc "$x")" >/dev/null 2>&1; done
+  systemctl disable --now nagisa-tts >/dev/null 2>&1
+  mkdir -p "$BK"; chmod 700 "$BK"
+  local ts; ts=$(date +%Y%m%d-%H%M%S)
+  if [[ -d $INST_ROOT ]]; then tar -czf "$BK/all-instances-$ts.tar.gz" -C "$BASE" instances && chmod 600 "$BK/all-instances-$ts.tar.gz" && ok "数据已备份：$BK/all-instances-$ts.tar.gz"; fi
+  rm -f /etc/systemd/system/nagisa-agent@.service /etc/systemd/system/nagisa-tts.service /usr/local/bin/nagisa-agent
+  systemctl daemon-reload
+  if ls /etc/nginx/snippets/nagisa-agent-*.conf >/dev/null 2>&1 && yesno "删除 nginx 里由本脚本生成的配置" y; then
+    rm -f /etc/nginx/snippets/nagisa-agent-*.conf /etc/nginx/conf.d/nagisa-agent-*.conf
+    nginx -t 2>/dev/null && systemctl reload nginx && ok "nginx 配置已删除"
+  fi
+  if command -v docker >/dev/null && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx napcat; then
+    yesno "同时删除 NapCat 容器（登录状态在 /opt/napcat，保留）" n && docker rm -f napcat >/dev/null && ok "NapCat 容器已删除"
+  fi
+  rm -rf "$BASE"; rm -f "$CONF"
+  ok "已卸载。系统用户 $SVC_USER 保留（userdel $SVC_USER 可删除）"
+  exit 0
+}
+
 menu() {
   while :; do
     clear 2>/dev/null || true
@@ -595,17 +764,19 @@ menu() {
     if installed; then echo "  运行环境：$(c 32 已安装)"; else echo "  运行环境：$(c 33 未安装)"; fi
     if installed && [[ -n $(instances) ]]; then echo; list_instances | sed 's/^/  /'; fi
     echo
-    echo "  1) 安装 / 重装运行环境"
-    echo "  2) 新建角色"
-    echo "  3) 修改角色配置（模型、安全入口、密码、端口……）"
-    echo "  4) 语音（Style-Bert-VITS2 worker、声音模型路径）"
-    echo "  5) 配置 nginx 反代 / HTTPS"
-    echo "  6) 开机自启 开/关"
-    echo "  7) 启动 / 停止 / 日志 / 网页地址"
-    echo "  8) 备份"
-    echo "  9) 更新程序（git pull 后同步，自动备份旧版）"
-    echo " 10) 移除角色"
-    echo "  0) 退出"
+    echo "  $(c 1 部署)"
+    echo "   1) 安装 / 重装运行环境"
+    echo "   2) 新建角色（人格文件目录、Telegram、QQ、模型、安全入口……）"
+    echo "   3) 修改角色配置"
+    echo "   4) 语音（Style-Bert-VITS2 worker、声音模型路径）"
+    echo "   5) nginx 反代 / HTTPS"
+    echo "  $(c 1 运行)"
+    echo "   6) 启动      7) 停止      8) 重启"
+    echo "   9) 日志 / 网页地址 / 后台命令"
+    echo "  10) 开机自启 开/关"
+    echo "  $(c 1 维护)"
+    echo "  11) 备份    12) 更新程序    13) 移除一个角色    14) 完全卸载"
+    echo "   0) 退出"
     echo
     case $(ask "选择" "0") in
       1) install_env; pause ;;
@@ -613,11 +784,15 @@ menu() {
       3) edit_instance ;;
       4) voice_menu; pause ;;
       5) nginx_menu; pause ;;
-      6) autostart_menu; pause ;;
-      7) ops_menu; pause ;;
-      8) local n; n=$(pick_instance) && backup_instance "$n"; pause ;;
-      9) update_app; pause ;;
-      10) remove_instance; pause ;;
+      6) ctl start; pause ;;
+      7) ctl stop; pause ;;
+      8) ctl restart; pause ;;
+      9) ops_menu; pause ;;
+      10) autostart_menu; pause ;;
+      11) local n; n=$(pick_instance) && backup_instance "$n"; pause ;;
+      12) update_app; pause ;;
+      13) remove_instance; pause ;;
+      14) uninstall_all; pause ;;
       0|q|"") exit 0 ;;
     esac
   done
@@ -635,8 +810,9 @@ case ${1:-menu} in
   update) update_app "${2:-}" ;;
   install) install_env ;;
   new) new_instance ;;
+  uninstall) uninstall_all ;;
   help|-h|--help)
     sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//'
-    echo "命令：menu | list | start|stop|restart <实例|all> | status [实例] | logs <实例> [-f] | backup [实例|all] | update [仓库目录] | install | new" ;;
+    echo "命令：menu | list | start|stop|restart <实例|all> | status [实例] | logs <实例> [-f] | backup [实例|all] | update [仓库目录] | install | new | uninstall" ;;
   *) die "未知命令 $1（nagisa-agent help）" ;;
 esac

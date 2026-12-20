@@ -243,7 +243,7 @@ class Character:
         return self.mem.add(chat_id, "user", text, ts, image=name)
 
     # ------------------------------------------------------------ 网页：翻译 + 表情
-    async def annotate(self, msg_id: int, bubbles: list[str], exprs: list[str]) -> dict:
+    async def annotate(self, msg_id: int, bubbles: list[str], exprs: list[str], keep: dict | None = None) -> dict:
         """一次辅助调用：每个气泡的译文 + 表情标签。失败时返回只有表情的兜底结果。
         译文语言取该 chat 的 reply_lang 设置（默认中文）。"""
         chat_id = self.mem.chat_of(msg_id)
@@ -283,6 +283,13 @@ class Character:
                 it["t"] = ""                          # 宁可留空，也不把日文原文当译文显示
         while len(items) < len(bubbles):
             items.append({"t": "", "expr": items[-1]["expr"] if items else "normal"})
+        if keep and keep.get("items"):              # 只换翻译语言：表情和句中切换点保持原样，立绘和语音不会变
+            for it, old in zip(items, keep["items"]):
+                it["expr"] = old.get("expr", it["expr"])
+                if old.get("segs"):
+                    it["segs"] = old["segs"]
+                else:
+                    it.pop("segs", None)
         data = {"items": items, "lang": lang}
         if self.cfg.temper_enabled:
             rating = getattr(self, "_rating", None)

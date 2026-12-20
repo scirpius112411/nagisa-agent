@@ -68,6 +68,12 @@ class Config:
     llm_vision: bool = True
     temper_enabled: bool = True
     char_id: str = "nagisa"
+    # ---- QQ（OneBot v11 反向 WebSocket，配合 NapCat）----
+    qq_onebot_token: str = ""             # 协议端连过来时带的 token；留空 = 不开 QQ
+    qq_allowed_users: frozenset = frozenset()   # 允许聊天的 QQ 号
+    qq_chat_id: int = 0                   # QQ 消息记在哪个聊天下；默认和 Telegram / 网页共用记忆
+    qq_voice: bool = False                # 每轮回复后再发一条语音
+    proactive_channel: str = "auto"       # 主动消息发到 telegram / qq / auto（你最近在哪边说话就发哪边）
     char_name: str = "古河渚"
     char_short: str = "渚"
     char_tone: str = "丁寧で少し控えめな"
@@ -145,6 +151,11 @@ class Config:
             tts_token=e("TTS_WORKER_TOKEN", ""),
             tts_char=e("TTS_CHAR", "nagisa"),
             tts_version=e("TTS_VERSION", "nagisa-e140"),
+            qq_onebot_token=e("QQ_ONEBOT_TOKEN", ""),
+            qq_allowed_users=frozenset(_int_list(e("QQ_ALLOWED_USERS", ""))),
+            qq_chat_id=int(e("QQ_CHAT_ID", "0") or 0) or int(e("WEB_CHAT_ID", "0") or 0) or min(_int_list(e("ALLOWED_USERS", "")) or {1}),
+            qq_voice=e("QQ_VOICE", "off").lower() in ("on", "1", "true"),
+            proactive_channel=e("PROACTIVE_CHANNEL", "auto").lower(),
             char_id=e("CHAR_ID", "nagisa"),
             char_name=e("CHAR_NAME", "古河渚"),
             char_short=e("CHAR_SHORT", "渚"),
