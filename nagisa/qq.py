@@ -6,7 +6,7 @@ NapCat 登录一个 QQ 号作为角色本人，用「反向 WebSocket」连到�
 
 和 Telegram / 网页共用同一个角色、同一份记忆：QQ 上的消息记在 QQ_CHAT_ID 这个聊天下
 （默认和网页、Telegram 是同一个），所以在哪边聊她都记得。主动消息（想你了、跟进烦心事……）
-按 PROACTIVE_CHANNEL 发到 QQ 或 Telegram，默认发到你最近说话的那一边。
+按 PROACTIVE_CHANNEL 发送，默认 QQ 和 Telegram 两边都发。
 
 QQ 里的命令：
   /译                 看她上一条消息的翻译

@@ -351,8 +351,8 @@ qq_setup() {  # QQ 私聊：NapCat（OneBot v11）用反向 WebSocket 连到本�
   [[ $users =~ ^[0-9]+(,[0-9]+)*$ ]] || { err "QQ 号格式不对"; return 1; }
   set_env "$n" QQ_ALLOWED_USERS "$users"
   tok=$(env_get "$n" QQ_ONEBOT_TOKEN); [[ -n $tok ]] || { tok=$(rand 24); set_env "$n" QQ_ONEBOT_TOKEN "$tok"; }
-  echo "  主动消息发到哪边：auto = 你最近在哪边说话就发哪边；qq；telegram"
-  set_env "$n" PROACTIVE_CHANNEL "$(ask "主动消息" "$(env_get "$n" PROACTIVE_CHANNEL | sed 's/^$/auto/')")"
+  echo "  主动消息发到哪边：both = 两边都发；auto = 只发你最近说话的那边；qq；telegram"
+  set_env "$n" PROACTIVE_CHANNEL "$(ask "主动消息" "$(env_get "$n" PROACTIVE_CHANNEL | sed 's/^$/both/')")"
   if yesno "每轮回复后再发一条语音（需要语音 worker 在线）" n; then set_env "$n" QQ_VOICE on; else set_env "$n" QQ_VOICE off; fi
   echo
   echo "  NapCat 装在哪：1) 就装在这台机器（Docker，脚本自动配好连接）  2) 装在别的机器（显示步骤）"

@@ -73,7 +73,7 @@ class Config:
     qq_allowed_users: frozenset = frozenset()   # 允许聊天的 QQ 号
     qq_chat_id: int = 0                   # QQ 消息记在哪个聊天下；默认和 Telegram / 网页共用记忆
     qq_voice: bool = False                # 每轮回复后再发一条语音
-    proactive_channel: str = "auto"       # 主动消息发到 telegram / qq / auto（你最近在哪边说话就发哪边）
+    proactive_channel: str = "both"       # 主动消息：both 两边都发 / telegram / qq / auto（只发你最近说话的那边）
     char_name: str = "古河渚"
     char_short: str = "渚"
     char_tone: str = "丁寧で少し控えめな"
@@ -155,7 +155,7 @@ class Config:
             qq_allowed_users=frozenset(_int_list(e("QQ_ALLOWED_USERS", ""))),
             qq_chat_id=int(e("QQ_CHAT_ID", "0") or 0) or int(e("WEB_CHAT_ID", "0") or 0) or min(_int_list(e("ALLOWED_USERS", "")) or {1}),
             qq_voice=e("QQ_VOICE", "off").lower() in ("on", "1", "true"),
-            proactive_channel=e("PROACTIVE_CHANNEL", "auto").lower(),
+            proactive_channel=e("PROACTIVE_CHANNEL", "both").lower(),
             char_id=e("CHAR_ID", "nagisa"),
             char_name=e("CHAR_NAME", "古河渚"),
             char_short=e("CHAR_SHORT", "渚"),

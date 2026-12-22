@@ -176,12 +176,17 @@ class NagisaBot:
             elif arg in ("off", "关闭", "关"):
                 self.mem.set_proactive(msg.chat.id, False)
                 await msg.answer("[System] 主动消息：OFF")
+            elif arg.startswith("now"):
+                # 立刻让她主动发一条（测试 / 录素材用）：不看安静时段和每日上限；默认发到设定的渠道
+                where = arg.split()[1] if len(arg.split()) > 1 else ""
+                await msg.answer("[System] 好，让她现在主动发一条……")
+                asyncio.create_task(self._proactive_now(msg.chat.id, where))
             elif arg == "status":
                 enabled, start, end, limit = self.mem.get_proactive(msg.chat.id)
                 state = "开启" if enabled else "关闭"
                 await msg.answer(f"[System] 主动消息：{state}\n安静时段：{start:02d}:00–{end:02d}:00\n每日上限：{limit}")
             else:
-                await msg.answer("[System] 用法：/proactive on、/proactive off 或 /proactive status")
+                await msg.answer("[System] 用法：/proactive on | off | status | now [qq|tg]")
 
         @r.message(Command("location"))
         async def cmd_location(msg: Message, command: CommandObject):
@@ -295,15 +300,33 @@ class NagisaBot:
         with contextlib.suppress(Exception):
             await self.char.maintain(chat_id)
 
-    def _proactive_via_qq(self, chat_id: int) -> bool:
-        """主动消息发哪边：PROACTIVE_CHANNEL=qq / telegram；auto 时看你最近在哪边说过话。QQ 没连上就退回 Telegram。"""
+    def _proactive_targets(self, chat_id: int, where: str = "") -> list[str]:
+        """主动消息发到哪些渠道。both（默认）：两边都发；auto：只发你最近说过话的那边。QQ 没连上就只发 Telegram。"""
         qq = getattr(self.char, "qq", None)
         if qq is None or not qq.online or chat_id != self.cfg.qq_chat_id:
-            return False
-        ch = self.cfg.proactive_channel
+            return ["telegram"]
+        ch = {"tg": "telegram"}.get(where, where) or self.cfg.proactive_channel
         if ch in ("qq", "telegram"):
-            return ch == "qq"
-        return self.mem.get_state(chat_id, "seen_qq")[1] > self.mem.get_state(chat_id, "seen_tg")[1]
+            return [ch]
+        if ch == "auto":
+            newer_qq = self.mem.get_state(chat_id, "seen_qq")[1] > self.mem.get_state(chat_id, "seen_tg")[1]
+            return ["qq" if newer_qq else "telegram"]
+        return ["telegram", "qq"]
+
+    async def _deliver_proactive(self, chat_id: int, msg_id: int, bubbles: list[str], where: str = "") -> None:
+        """同一条主动消息发到各渠道；一边失败不影响另一边，全部失败才算失败。"""
+        targets = self._proactive_targets(chat_id, where)
+        results = await asyncio.gather(
+            *(self.char.qq.send_bubbles(msg_id, bubbles) if t == "qq" else self._send_bubbles(chat_id, bubbles)
+              for t in targets), return_exceptions=True)
+        errors = [r for r in results if isinstance(r, BaseException)]
+        for t, r in zip(targets, results):
+            if isinstance(r, BaseException):
+                log.error("主动消息发到 %s 失败：%r", t, r)
+            else:
+                log.info("主动消息已发到 %s", t)
+        if len(errors) == len(targets):
+            raise errors[0]
 
     async def _send_bubbles(self, chat_id: int, bubbles: list[str]) -> None:
         for i, b in enumerate(bubbles):
@@ -317,6 +340,7 @@ class NagisaBot:
         me = await self.bot.get_me()
         log.info("以 @%s 启动，白名单：%s", me.username, self.cfg.allowed_users or "（空，仅响应 /id）")
         self._proactive_task = asyncio.create_task(self._proactive_loop())
+        qq_watch = asyncio.create_task(self._watch_qq()) if getattr(self.char, "qq", None) else None
         web_runner = None
         if self.cfg.web_enabled:
             from .web import start_web
@@ -326,10 +350,50 @@ class NagisaBot:
         finally:
             if web_runner is not None:
                 await web_runner.cleanup()
+            if qq_watch:
+                qq_watch.cancel()
             if self._proactive_task:
                 self._proactive_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await self._proactive_task
+
+    async def _watch_qq(self, interval: float = 60, grace: int = 5) -> None:
+        """QQ 掉线超过 grace 次检查就在 Telegram 提醒一次（多半是被腾讯踢下线、要重新扫码），恢复后再说一声。"""
+        missed, warned = 0, False
+        while True:
+            await asyncio.sleep(interval)
+            text = ""
+            if self.char.qq.online:
+                missed = 0
+                if warned:
+                    text = "[System] QQ 已恢复连接。"
+            else:
+                missed += 1
+                if missed >= grace and not warned:
+                    text = "[System] QQ 掉线了，可能需要给 NapCat 重新扫码登录。恢复前主动消息只发 Telegram。"
+            if text:
+                try:
+                    await self.bot.send_message(self.cfg.qq_chat_id, text)
+                    warned = not warned
+                except Exception as exc:
+                    log.warning("QQ 状态提醒发送失败：%r", exc)
+
+    async def _proactive_now(self, chat_id: int, where: str = "") -> None:
+        """手动触发一条主动消息：跳过时间和次数限制，但照常记入记忆。"""
+        try:
+            async with self.char.lock(chat_id):
+                topic = self.char.pick_proactive_topic(chat_id)
+                bubbles = await self.char.proactive_message(chat_id, topic)
+                if not bubbles:
+                    return
+                content = "\n\n".join(bubbles)
+                msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
+                await self._deliver_proactive(chat_id, msg_id, bubbles, where)
+                self.mem.add_daily_event(chat_id, datetime.now(self.char.tz).date().isoformat(),
+                                         "proactive", content, "proactive", msg_id)
+            asyncio.create_task(self._finish_assistant_message(chat_id, msg_id, bubbles))
+        except Exception:
+            log.exception("手动主动消息失败")
 
     async def _proactive_loop(self) -> None:
         """Low-frequency, persisted scheduler. Disabled per user by default."""
@@ -372,13 +436,9 @@ class NagisaBot:
             if not enabled_now or not bubbles:
                 self.mem.finish_proactive(chat_id, event_key, content, False)
                 return
-            # 和普通回复走同一个发送器：按气泡发，带打字间隔。发到 QQ 还是 Telegram 见 _proactive_via_qq
-            if self._proactive_via_qq(chat_id):
-                msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
-                await self.char.qq.send_bubbles(msg_id, bubbles)
-            else:
-                await self._send_bubbles(chat_id, bubbles)
-                msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
+            # 和普通回复走同一个发送器：按气泡发，带打字间隔。发到哪些渠道见 _proactive_targets
+            msg_id = self.mem.add(chat_id, "assistant", content, bubbles=len(bubbles))
+            await self._deliver_proactive(chat_id, msg_id, bubbles)
             self.mem.add_daily_event(chat_id, datetime.now(self.char.tz).date().isoformat(),
                                      "proactive", content, "proactive", msg_id)
             self.mem.finish_proactive(chat_id, event_key, content, True)
