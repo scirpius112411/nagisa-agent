@@ -489,8 +489,8 @@ voice_local() {
     python3 -m venv "$SB" || return 1
     say "安装 torch（CPU 版）和 style-bert-vits2，需要几分钟"
     "$SB/bin/pip" install -q --upgrade pip >/dev/null
-    "$SB/bin/pip" install -q torch --index-url https://download.pytorch.org/whl/cpu || { err "torch 安装失败"; return 1; }
-    "$SB/bin/pip" install -q "style-bert-vits2==2.5.0" || { err "style-bert-vits2 安装失败"; return 1; }
+    "$SB/bin/pip" install -q "torch<2.16" --index-url https://download.pytorch.org/whl/cpu || { err "torch 安装失败"; return 1; }
+    "$SB/bin/pip" install -q "style-bert-vits2==2.5.0" "torch<2.16" soundfile "transformers<5" "numpy<2" || { err "style-bert-vits2 安装失败"; return 1; }
     ok "SBV2 环境就绪"
   fi
   local n; n=$(pick_instance) || return 1

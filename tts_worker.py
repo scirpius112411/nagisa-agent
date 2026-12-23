@@ -31,10 +31,37 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
+def ascii_dict() -> None:
+    """Windows：Open JTalk 的 C 库打不开含中文 / 日文的路径，这时把词典复制到纯英文目录（约 100MB，只做一次）。"""
+    import importlib.util
+    import shutil
+    spec = importlib.util.find_spec("pyopenjtalk")
+    src = next(Path(spec.origin).parent.glob("open_jtalk_dic*"), None) if spec and spec.origin else None
+    if src is None or str(src).isascii() or os.environ.get("OPEN_JTALK_DICT_DIR"):
+        return
+    for root in (os.environ.get("PROGRAMDATA"), os.environ.get("PUBLIC"), src.anchor):
+        if not root or not root.isascii():
+            continue
+        dst = Path(root) / "nagisa-agent" / src.name
+        try:
+            if not (dst / "sys.dic").is_file() or (dst / "sys.dic").stat().st_size != (src / "sys.dic").stat().st_size:
+                log(f"路径里有非英文字符，把日语词典复制到 {dst}")
+                shutil.copytree(src, dst, dirs_exist_ok=True)
+            os.environ["OPEN_JTALK_DICT_DIR"] = str(dst)
+            return
+        except OSError as e:
+            log(f"复制到 {dst} 失败：{type(e).__name__}")
+    log("找不到纯英文目录放日语词典，请把程序移到路径只有英文的文件夹")
+
+
 def main(cfg_path: str) -> None:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     cfg = json.loads(Path(cfg_path).read_text("utf-8"))
-    os.environ.setdefault("OPEN_JTALK_DICT_DIR", str(Path(cfg_path).resolve().parent / "data" / "open_jtalk_dic_utf_8-1.11"))
+    dic = Path(cfg_path).resolve().parent / "data" / "open_jtalk_dic_utf_8-1.11"
+    if dic.is_dir():                # 没有就用 pyopenjtalk 自带的词典
+        os.environ.setdefault("OPEN_JTALK_DICT_DIR", str(dic))
+    elif os.name == "nt":
+        ascii_dict()
     servers = cfg.get("servers") or [{"name": "default", "server": cfg["server"], "token": cfg["token"]}]
     params = cfg.get("params", {"noise": 0.4, "noise_w": 0.6, "sdp_ratio": 0.2})
 

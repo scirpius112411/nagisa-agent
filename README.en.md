@@ -10,7 +10,7 @@ Four character prompts are included as examples: Furukawa Nagisa and Fujibayashi
 > The repository contains **only code and self-written character prompts**. It has no sprites, backgrounds, voices, voice models, training data or original game files.
 > **The voice models are not public at this time. Releasing them will only be considered once it is certain there is no problem in doing so.**
 
-**Contents**: [Features](#features) · [Before you start](#before-you-start) · [Server setup](#server-setup) · [Telegram](#telegram) · [QQ](#qq) · [Sprites and backgrounds](#sprites-and-backgrounds) · [Voice](#voice) · [Trying it on Windows](#trying-it-on-windows) · [Day-to-day management](#day-to-day-management) · [Your own character](#your-own-character) · [Troubleshooting](#troubleshooting) · [Security](#security)
+**Contents**: [Features](#features) · [Before you start](#before-you-start) · [Server setup](#server-setup) · [Telegram](#telegram) · [QQ](#qq) · [Sprites and backgrounds](#sprites-and-backgrounds) · [Voice](#voice) · [Windows setup](#windows-setup) · [Day-to-day management](#day-to-day-management) · [Your own character](#your-own-character) · [Troubleshooting](#troubleshooting) · [Security](#security)
 
 ## Features
 
@@ -25,7 +25,7 @@ Four character prompts are included as examples: Furukawa Nagisa and Fujibayashi
 
 | You need | Notes |
 |---|---|
-| A server | Debian or Ubuntu with root access and Python 3.10+. 1 core and 1 GB of RAM is enough for chat alone |
+| A server or PC | For a Windows PC, go to [Windows setup](#windows-setup). Server: Debian or Ubuntu with root access and Python 3.10+. 1 core and 1 GB of RAM is enough for chat alone |
 | An LLM API key | [DeepSeek](https://platform.deepseek.com/), [Gemini](https://aistudio.google.com/), or another OpenAI-compatible API |
 | A domain (recommended) | For access from the internet over HTTPS. Point it at your server first |
 | A Telegram bot (optional) | Create one with [@BotFather](https://t.me/BotFather). Get your own user ID from [@userinfobot](https://t.me/userinfobot) |
@@ -201,7 +201,7 @@ A model has three files: `*.safetensors`, `config.json` and `style_vectors.npy`.
 
 The worker connects out to your server for jobs, so a home computer without a public IP works.
 
-1. On that computer, set up a Python environment with PyTorch and `style-bert-vits2==2.5.0`.
+1. On that computer, set up a Python environment with PyTorch (`"torch<2.16"`; 2.16 and later are incompatible), then run `pip install "style-bert-vits2==2.5.0" soundfile "transformers<5" "numpy<2"`.
 2. Download this repository and copy `worker_config.example.json` to `worker_config.json`.
 3. On the server, open menu 4 → 2 and copy what it shows into `servers`. Enter the three file paths under `models`. With an NVIDIA GPU you can set `device` to `cuda`.
 4. Run:
@@ -212,21 +212,32 @@ The worker connects out to your server for jobs, so a home computer without a pu
 
 Several characters can share one worker: add an entry to both `servers` and `models`. Don't run several workers at once, as they compete for CPU and memory.
 
-## Trying it on Windows
+## Windows setup
 
-This runs the web client only, without Telegram or QQ. Install [Python](https://www.python.org/downloads/) 3.10+ with "Add to PATH" ticked, then open PowerShell in the repository folder:
+This runs on your own Windows 10 or 11 PC, with no administrator rights or domain needed. Telegram, QQ and voice all work, but she is offline whenever the PC is off or asleep. As on Linux, the menu is in Chinese only.
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\local.ps1 setup ao      # create: asks for model, API key and password
-.\local.ps1 start ao      # start, and print the web address
-.\local.ps1 stop ao       # stop
-.\local.ps1 list          # list local instances
-```
+1. [Download the ZIP](https://github.com/scirpius112411/nagisa-agent/archive/refs/heads/main.zip) and extract it, or use `git clone`, which lets you update from the menu later.
+2. Double-click `nagisa.bat`. If Windows shows "Windows protected your PC", click "More info", then "Run anyway".
+3. Choose 1 to install the environment. If Python is missing, the script offers to install it with winget.
+4. Choose 2 to create a character and answer the prompts, which match the [table above](#3-create-a-character-menu-2). Start it at the end to get the web address.
 
-Phones on the same Wi-Fi can open it as well, using the LAN address it prints. Don't do this on public Wi-Fi.
+| No. | On screen | Meaning |
+|---|---|---|
+| 1 | 安装 / 更新运行环境 | Install or update the environment |
+| 2 / 3 | 新建角色 / 修改角色配置 | Create a character / change its settings |
+| 4 | 语音 | Voice |
+| 5 / 6 / 7 | 启动 / 停止 / 重启 | Start / stop / restart |
+| 8 / 9 | 查看状态 / 日志、网页地址 | Status / logs and web address |
+| 10 | 登录 Windows 时自启 | Start when you sign in to Windows |
+| 11 / 12 | 备份 / 更新程序 | Back up / update |
+| 13 / 14 | 移除一个角色 / 卸载 | Remove a character / uninstall |
 
-Art goes in `local\ao\assets\`. For voice, put your finished `worker_config.json` in `local\ao\` and set `python` to the `python.exe` of your SBV2 environment. It then starts together with the web client.
+- Characters run in the background, so you can close the menu window.
+- **Phone access**: choose 2 for 监听范围 (listen range) and phones on the same Wi-Fi can connect. Allow it in the firewall prompt the first time. Don't do this on public Wi-Fi.
+- **QQ**: [download NapCat](https://github.com/NapNeko/NapCatQQ/releases) yourself. Menu 3 → 7 shows the address and token to enter. See [QQ](#qq) for the risks and the limit on messages she starts.
+- **Voice**: menu 4 → 1. Install a new environment or point to an existing Style-Bert-VITS2 one, then enter the voice model path.
+- All data is in `local\`: art goes in `local\<character>\assets\`, and backups are in `local\_backups\`.
+- Commands work too, for example `nagisa.bat start ao`, `nagisa.bat status` and `nagisa.bat backup all`.
 
 ## Day-to-day management
 

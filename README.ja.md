@@ -10,7 +10,7 @@
 > このリポジトリにあるのは**プログラムと自作のキャラクタープロンプトだけ**です。立ち絵、背景、音声、音声モデル、学習データ、ゲームの元データは含まれていません。
 > **音声モデルは現在公開していません。問題がないと確認できた場合に限り、公開を検討します。**
 
-**目次**：[機能](#機能) · [用意するもの](#用意するもの) · [サーバーへの導入](#サーバーへの導入) · [Telegram](#telegram) · [QQ](#qq) · [立ち絵と背景](#立ち絵と背景) · [音声](#音声) · [Windows で試す](#windows-で試す) · [日常の管理](#日常の管理) · [自分のキャラクターを作る](#自分のキャラクターを作る) · [困ったとき](#困ったとき) · [セキュリティ](#セキュリティ)
+**目次**：[機能](#機能) · [用意するもの](#用意するもの) · [サーバーへの導入](#サーバーへの導入) · [Telegram](#telegram) · [QQ](#qq) · [立ち絵と背景](#立ち絵と背景) · [音声](#音声) · [Windows への導入](#windows-への導入) · [日常の管理](#日常の管理) · [自分のキャラクターを作る](#自分のキャラクターを作る) · [困ったとき](#困ったとき) · [セキュリティ](#セキュリティ)
 
 ## 機能
 
@@ -25,7 +25,7 @@
 
 | 必要なもの | 説明 |
 |---|---|
-| サーバー | Debian か Ubuntu。root 権限と Python 3.10 以上が必要です。会話だけなら 1 コア・メモリ 1 GB で足ります |
+| サーバーまたは PC | Windows の PC なら [Windows への導入](#windows-への導入)へ。サーバーの場合：Debian か Ubuntu。root 権限と Python 3.10 以上が必要です。会話だけなら 1 コア・メモリ 1 GB で足ります |
 | LLM の API キー | [DeepSeek](https://platform.deepseek.com/)、[Gemini](https://aistudio.google.com/)、またはその他の OpenAI 互換 API |
 | ドメイン（推奨） | 外から HTTPS で開くために使います。先にサーバーへ向けておいてください |
 | Telegram ボット（任意） | [@BotFather](https://t.me/BotFather) で作ります。自分のユーザー ID は [@userinfobot](https://t.me/userinfobot) で調べられます |
@@ -201,7 +201,7 @@ sudo chown -R nagisa:nagisa /opt/nagisa-agent/instances/<インスタンス名>/
 
 ワーカーのほうからサーバーに接続するので、グローバル IP のない自宅の PC でも使えます。
 
-1. その PC に Python 環境を作り、PyTorch と `style-bert-vits2==2.5.0` を入れます。
+1. その PC に Python 環境を作り、PyTorch（`"torch<2.16"`。2.16 以降は非対応）を入れてから `pip install "style-bert-vits2==2.5.0" soundfile "transformers<5" "numpy<2"` を実行します。
 2. このリポジトリをダウンロードし、`worker_config.example.json` を `worker_config.json` という名前でコピーします。
 3. サーバーのメニュー 4 → 2 に表示される内容を `servers` に書き、`models` に 3 つのファイルのパスを書きます。NVIDIA の GPU があれば、`device` を `cuda` にできます。
 4. 次を実行します。
@@ -212,21 +212,32 @@ sudo chown -R nagisa:nagisa /opt/nagisa-agent/instances/<インスタンス名>/
 
 複数のキャラクターでも、ワーカーは 1 つで足ります。`servers` と `models` に 1 件ずつ追加してください。複数のワーカーを同時に動かすと、CPU とメモリを取り合ってしまいます。
 
-## Windows で試す
+## Windows への導入
 
-Web 画面だけで動きます。Telegram と QQ は使えません。[Python](https://www.python.org/downloads/) 3.10 以上を「Add to PATH」にチェックを入れてインストールし、リポジトリのフォルダで PowerShell を開きます。
+自分の Windows 10 / 11 の PC で動かします。管理者権限もドメインも不要です。Telegram、QQ、音声も使えますが、PC の電源が切れているときやスリープ中は応答しません。メニューの表示は、こちらも中国語のみです。
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\local.ps1 setup ao      # 作成（モデル、API キー、パスワードを入力）
-.\local.ps1 start ao      # 起動（アドレスが表示されます）
-.\local.ps1 stop ao       # 停止
-.\local.ps1 list          # 一覧
-```
+1. [ZIP をダウンロード](https://github.com/scirpius112411/nagisa-agent/archive/refs/heads/main.zip)して展開するか、`git clone` します（こちらは後でメニューから更新できます）。
+2. `nagisa.bat` をダブルクリックします。「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押してください。
+3. 1 を選んで実行環境を入れます。Python がなければ、winget でインストールするか聞かれます。
+4. 2 を選んでキャラクターを作ります。質問の内容は[上の表](#3-キャラクターの作成メニュー-2)とほぼ同じです。最後に起動すると、Web のアドレスが表示されます。
 
-同じ Wi-Fi のスマホからも、表示された LAN のアドレスで開けます。公共の Wi-Fi では使わないでください。
+| 番号 | 画面の表示 | 意味 |
+|---|---|---|
+| 1 | 安装 / 更新运行环境 | 実行環境のインストール・更新 |
+| 2 / 3 | 新建角色 / 修改角色配置 | キャラクターの新規作成 / 設定変更 |
+| 4 | 语音 | 音声 |
+| 5 / 6 / 7 | 启动 / 停止 / 重启 | 起動 / 停止 / 再起動 |
+| 8 / 9 | 查看状态 / 日志、网页地址 | 状態の確認 / ログと Web のアドレス |
+| 10 | 登录 Windows 时自启 | Windows サインイン時の自動起動 |
+| 11 / 12 | 备份 / 更新程序 | バックアップ / 更新 |
+| 13 / 14 | 移除一个角色 / 卸载 | キャラクターの削除 / アンインストール |
 
-素材は `local\ao\assets\` に置きます。音声を使うときは、記入済みの `worker_config.json` を `local\ao\` に置き、`python` に SBV2 環境の `python.exe` を指定すると、一緒に起動します。
+- キャラクターはバックグラウンドで動くので、メニューの画面は閉じて構いません。
+- **スマホから開く**：「监听范围」（待ち受け範囲）で 2 を選ぶと、同じ Wi-Fi のスマホから開けます。初回はファイアウォールの確認で許可してください。公共の Wi-Fi では使わないでください。
+- **QQ**：NapCat は自分で[ダウンロード](https://github.com/NapNeko/NapCatQQ/releases)してください。メニュー 3 → 7 に、入力するアドレスとトークンが表示されます。リスクと、向こうから話しかけるための条件は [QQ](#qq) を参照してください。
+- **音声**：メニュー 4 → 1。新しく環境を入れるか、PC にある Style-Bert-VITS2 の環境を指定し、音声モデルのパスを入力します。
+- データはすべて `local\` にあります。素材は `local\<キャラクター>\assets\`、バックアップは `local\_backups\` です。
+- `nagisa.bat start ao`、`nagisa.bat status`、`nagisa.bat backup all` のように、コマンドでも操作できます。
 
 ## 日常の管理
 

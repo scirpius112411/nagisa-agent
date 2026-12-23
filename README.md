@@ -10,7 +10,7 @@
 > 本仓库**只有程序和自己写的人设 prompt**，不含立绘、背景、语音、声音模型、训练数据或游戏原始素材。
 > **声音模型目前不公开。只有确定没有问题之后，才会考虑公开。**
 
-**目录**：[功能](#功能) · [部署前准备](#部署前准备) · [服务器部署](#服务器部署) · [Telegram](#接-telegram) · [QQ](#接-qq) · [立绘和背景](#立绘和背景) · [语音](#语音) · [Windows 本机试用](#windows-本机试用) · [日常管理](#日常管理) · [写自己的角色](#写自己的角色) · [常见问题](#常见问题) · [安全](#安全)
+**目录**：[功能](#功能) · [部署前准备](#部署前准备) · [服务器部署](#服务器部署) · [Telegram](#接-telegram) · [QQ](#接-qq) · [立绘和背景](#立绘和背景) · [语音](#语音) · [Windows 本机部署](#windows-本机部署) · [日常管理](#日常管理) · [写自己的角色](#写自己的角色) · [常见问题](#常见问题) · [安全](#安全)
 
 ## 功能
 
@@ -25,7 +25,7 @@
 
 | 需要 | 说明 |
 |---|---|
-| 一台服务器 | Debian 或 Ubuntu，有 root 权限，Python 3.10 以上。只跑对话的话 1 核 1 GB 内存就够 |
+| 一台服务器或电脑 | Windows 电脑直接看 [Windows 本机部署](#windows-本机部署)。服务器：Debian 或 Ubuntu，有 root 权限，Python 3.10 以上。只跑对话的话 1 核 1 GB 内存就够 |
 | 大模型 API Key | [DeepSeek](https://platform.deepseek.com/) 或 [Gemini](https://aistudio.google.com/)，或其他 OpenAI 兼容接口 |
 | 域名（推荐） | 用来从外网打开网页并启用 HTTPS，先把它解析到服务器 |
 | Telegram bot（可选） | 找 [@BotFather](https://t.me/BotFather) 创建；用 [@userinfobot](https://t.me/userinfobot) 查自己的用户 ID |
@@ -194,7 +194,7 @@ sudo chown -R nagisa:nagisa /opt/nagisa-agent/instances/<实例名>/assets
 
 worker 会主动连服务器领任务，不需要公网 IP，家里的电脑也行。
 
-1. 在那台电脑上准备 Python 环境，安装 PyTorch 和 `style-bert-vits2==2.5.0`。
+1. 在那台电脑上准备 Python 环境，安装 PyTorch（`"torch<2.16"`，2.16 起不兼容），再运行 `pip install "style-bert-vits2==2.5.0" soundfile "transformers<5" "numpy<2"`。
 2. 下载本仓库，把 `worker_config.example.json` 复制为 `worker_config.json`。
 3. 在服务器上用菜单 4 → 2，把显示的内容填进 `servers`；在 `models` 里填三个文件的路径。有 NVIDIA 显卡可以把 `device` 改成 `cuda`。
 4. 运行：
@@ -205,21 +205,27 @@ worker 会主动连服务器领任务，不需要公网 IP，家里的电脑也�
 
 多个角色共用一个 worker 就行：`servers` 和 `models` 各加一项。不要同时开多个 worker，会互相抢 CPU 和内存。
 
-## Windows 本机试用
+## Windows 本机部署
 
-只开网页，不接 Telegram 和 QQ。先安装 [Python](https://www.python.org/downloads/) 3.10 以上，勾选 “Add to PATH”，然后在仓库目录打开 PowerShell：
+装在自己的 Windows 10 / 11 电脑上，不需要管理员权限，也不需要域名。Telegram、QQ 和语音都能用，但电脑关机或睡眠时她就不在线。
 
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\local.ps1 setup ao      # 新建，按提示填模型、API Key、密码
-.\local.ps1 start ao      # 启动，会打印网页地址
-.\local.ps1 stop ao       # 停止
-.\local.ps1 list          # 列出所有本地实例
+1. [下载 ZIP](https://github.com/scirpius112411/nagisa-agent/archive/refs/heads/main.zip) 并解压，或者用 `git clone`（以后能直接在菜单里更新）。
+2. 双击 `nagisa.bat`。如果 Windows 弹出「已保护你的电脑」，点「更多信息」→「仍要运行」。
+3. 选 1 安装运行环境。没有 Python 的话，会问你要不要用 winget 自动安装。
+4. 选 2 新建角色，按提示填。最后选择启动，会给出网页地址。
+
+```
+   1) 安装 / 更新运行环境   2) 新建角色   3) 修改角色配置   4) 语音
+   5) 启动   6) 停止   7) 重启   8) 查看状态   9) 日志 / 网页地址   10) 登录 Windows 时自启
+  11) 备份  12) 更新程序  13) 移除一个角色  14) 卸载
 ```
 
-同一 Wi-Fi 下的手机也能打开，启动时会打印局域网地址。在公共 Wi-Fi 下不要这样用。
-
-素材放进 `local\ao\assets\`。要用语音，把填好的 `worker_config.json` 放进 `local\ao\`，并在 `python` 一项填 SBV2 环境的 `python.exe`，启动时就会一起打开。
+- 角色在后台运行，关掉菜单窗口不影响。
+- **手机访问**：监听范围选 2，同一 Wi-Fi 下的手机就能打开，第一次要在防火墙弹窗里点允许。公共 Wi-Fi 下不要这样用。
+- **QQ**：NapCat 要自己[下载](https://github.com/NapNeko/NapCatQQ/releases)，菜单 3 → 7 会显示要填的地址和 token。风险和主动消息的限制见[接 QQ](#接-qq)。
+- **语音**：菜单 4 → 1，可以新装环境，也可以用电脑上已有的 Style-Bert-VITS2 环境，然后填声音模型路径。
+- 所有数据都在 `local\` 里：素材放 `local\<角色>\assets\`，备份在 `local\_backups\`。
+- 也可以直接用命令，例如 `nagisa.bat start ao`、`nagisa.bat status`、`nagisa.bat backup all`。
 
 ## 日常管理
 
