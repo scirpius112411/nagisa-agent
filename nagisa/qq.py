@@ -44,6 +44,8 @@ class QQBot:
         self.chat_id = self.cfg.qq_chat_id
         self.ws: web.WebSocketResponse | None = None
         self.self_id = 0
+        self.ever = False                 # 启动后连上过没有
+        self.changed = time.time()        # 最近一次连上 / 断开的时间（/status 用）
         self._echo = itertools.count(1)
         self._waiting: dict[str, asyncio.Future] = {}
         self._timer: asyncio.Task | None = None
@@ -64,7 +66,7 @@ class QQBot:
         await ws.prepare(req)
         if self.online:
             await self.ws.close()
-        self.ws = ws
+        self.ws, self.ever, self.changed = ws, True, time.time()
         self.self_id = int(req.headers.get("X-Self-ID", "0") or 0)
         log.info("QQ 协议端已连接（机器人账号 %s）", self.self_id or "?")
         try:
@@ -83,7 +85,7 @@ class QQBot:
                     asyncio.create_task(self._safe(self._on_private(p)))
         finally:
             if self.ws is ws:
-                self.ws = None
+                self.ws, self.changed = None, time.time()
             log.warning("QQ 协议端断开")
         return ws
 

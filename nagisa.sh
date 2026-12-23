@@ -630,6 +630,7 @@ EOF
     certbot --nginx -d "$dom" --redirect || warn "证书申请失败：确认域名已解析到本机、80 端口能从外网访问"
   fi
   if yesno "访问时用的是 https 吗（决定登录 cookie 是否只走加密连接）" y; then set_env "$n" WEB_COOKIE_SECURE on; else set_env "$n" WEB_COOKIE_SECURE off; fi
+  set_env "$n" WEB_PUBLIC_URL "$( [[ $(env_get "$n" WEB_COOKIE_SECURE) == on ]] && echo https || echo http )://$dom"
   [[ $(state "$n") == active ]] && systemctl restart "$(svc "$n")"
   echo; echo "  访问地址：$( [[ $(env_get "$n" WEB_COOKIE_SECURE) == on ]] && echo https || echo http )://$dom/$sp/"
 }
@@ -652,6 +653,25 @@ list_instances() {
       "$(cat "$INST_ROOT/$n/mode" 2>/dev/null)" "$(env_get "$n" CHAR_NAME)"
   done
   [[ -f /etc/systemd/system/nagisa-tts.service ]] && echo "语音 worker：$(systemctl is-active nagisa-tts 2>/dev/null)"
+}
+
+show_status() {  # 每个角色的网站 / 语音 / Telegram / QQ 实际状态（问正在运行的程序，和 Telegram 的 /status 同一份检查）
+  local n rc=0 r pre=()
+  (($#)) || { err "还没有任何角色"; return 1; }
+  [[ -r $INST_ROOT/$1/.env ]] || { err "读不到配置，请用 sudo"; return 1; }
+  [[ $EUID -eq 0 ]] && pre=(sudo -u "$SVC_USER")
+  for n in "$@"; do
+    echo "$(c 1 "$n")  $(env_get "$n" CHAR_NAME)"
+    if [[ $(state "$n") != active ]]; then echo "  🔴 主程序没有运行（$(state "$n")），启动：nagisa-agent start $n"; rc=1
+    else
+      (cd "$INST_ROOT/$n" && "${pre[@]}" env NAGISA_HOME="$INST_ROOT/$n" PYTHONPATH="$APP" PYTHONDONTWRITEBYTECODE=1 \
+        "$VENV/bin/python" -m nagisa.status) | sed 's/^/  /'
+      r=${PIPESTATUS[0]}; ((r)) && rc=1
+    fi
+  done
+  [[ -f /etc/systemd/system/nagisa-tts.service ]] && echo "本机语音 worker 服务：$(systemctl is-active nagisa-tts 2>/dev/null)"
+  command -v docker >/dev/null && r=$(docker inspect -f '{{.State.Status}}' napcat 2>/dev/null) && echo "本机 NapCat 容器：$r"
+  return $rc
 }
 
 backup_instance() {
@@ -773,7 +793,7 @@ menu() {
     echo "  $(c 1 运行)"
     echo "   6) 启动      7) 停止      8) 重启"
     echo "   9) 日志 / 网页地址 / 后台命令"
-    echo "  10) 开机自启 开/关"
+    echo "  10) 开机自启 开/关        15) 查看状态（网站、语音、Telegram、QQ）"
     echo "  $(c 1 维护)"
     echo "  11) 备份    12) 更新程序    13) 移除一个角色    14) 完全卸载"
     echo "   0) 退出"
@@ -793,6 +813,7 @@ menu() {
       12) update_app; pause ;;
       13) remove_instance; pause ;;
       14) uninstall_all; pause ;;
+      15) show_status $(instances); pause ;;
       0|q|"") exit 0 ;;
     esac
   done
@@ -804,7 +825,7 @@ case ${1:-menu} in
   menu) menu ;;
   list|ls) list_instances ;;
   start|stop|restart) need_root; for x in $(target "${2:-}"); do systemctl "$1" "$(svc "$x")"; echo "$x：$(state "$x")"; done ;;
-  status) for x in $(target "${2:-all}"); do systemctl status "$(svc "$x")" --no-pager -n 5; done ;;
+  status) t=$(target "${2:-all}") || exit 1; show_status $t ;;
   logs) target "${2:-}" >/dev/null; [[ ${3:-} == -f ]] && journalctl -u "$(svc "$2")" -f -n 50 || journalctl -u "$(svc "$2")" -n 80 --no-pager ;;
   backup) backup_instance $(target "${2:-all}") ;;
   update) update_app "${2:-}" ;;

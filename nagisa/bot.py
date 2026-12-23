@@ -14,7 +14,7 @@ from aiogram.enums import ChatAction, ChatType
 from aiogram.filters import Command, CommandObject
 from aiogram.types import BufferedInputFile, Message
 
-from . import weather as weather_mod
+from . import status as status_mod, weather as weather_mod
 from .core import EXPRS, Character
 from .tts import TTSHub
 
@@ -28,6 +28,7 @@ class NagisaBot:
         self.mem = character.mem
         session = AiohttpSession(proxy=self.cfg.tg_proxy) if self.cfg.tg_proxy else None
         self.bot = Bot(self.cfg.tg_token, session=session)
+        character.tg = self.bot                # /status 检查 Telegram 用
         self.dp = Dispatcher()
         self._timers: dict[int, asyncio.Task] = {}
         self._locks: dict[int, asyncio.Lock] = {}
@@ -69,6 +70,11 @@ class NagisaBot:
             # 只在白名单为空（初次配置）时回应陌生人，之后对外完全静默
             if self._allowed(msg) or not self.cfg.allowed_users:
                 await msg.answer(f"你的 user id：{msg.from_user.id}\n填进 .env 的 ALLOWED_USERS 后重启。")
+
+        @r.message(Command("status"))
+        async def cmd_status(msg: Message):
+            if self._allowed(msg):
+                await msg.answer("[System] 当前状态\n" + status_mod.render(await status_mod.collect(self.char, self.hub)))
 
         @r.message(Command("memory"))
         async def cmd_memory(msg: Message):
@@ -241,7 +247,7 @@ class NagisaBot:
         @r.message(F.text.startswith("/"))
         async def unknown_cmd(msg: Message):
             if self._allowed(msg):
-                await msg.answer("命令：/memory /forget /export /exclude /include /proactive /location /lang /reset /id")
+                await msg.answer("命令：/status /memory /forget /export /exclude /include /proactive /location /lang /reset /id")
 
         @r.message()
         async def on_message(msg: Message):

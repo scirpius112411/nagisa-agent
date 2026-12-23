@@ -55,6 +55,7 @@ class Config:
     web_enabled: bool = False
     web_host: str = "127.0.0.1"
     web_port: int = 8780
+    web_public_url: str = ""           # 外网网址，例如 https://chat.example.com；只给 /status 检查外网用
     web_secret_path: str = ""          # 安全入口，例如 k7Qx9...，访问 https://域名/<它>/
     web_password_hash: str = ""        # 由 python -m nagisa.admin web-setup 生成
     web_session_secret: str = ""
@@ -142,6 +143,7 @@ class Config:
             web_enabled=e("WEB_ENABLED", "off").lower() in ("on", "1", "true"),
             web_host=e("WEB_HOST", "127.0.0.1"),
             web_port=int(e("WEB_PORT", "8780")),
+            web_public_url=e("WEB_PUBLIC_URL", "").rstrip("/"),
             web_secret_path=e("WEB_SECRET_PATH", "").strip("/"),
             web_password_hash=e("WEB_PASSWORD_HASH", ""),
             web_session_secret=e("WEB_SESSION_SECRET", ""),

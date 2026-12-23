@@ -17,7 +17,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import weather as weather_mod
+from . import status as status_mod, weather as weather_mod
 from .core import Character, EXPRS
 from .tts import TTSHub
 from .webauth import RateLimiter, check_session, make_session, verify_password
@@ -152,6 +152,7 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
         }, headers={"Cache-Control": "no-store"})
 
     async def poll(req: web.Request):
+        char.web_seen = time.time()
         try:
             after = int(req.query.get("after", "0"))
         except ValueError:
@@ -401,6 +402,13 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
     async def tts_status(req: web.Request):
         return web.json_response(hub.status() if hub else {"online": False, "disabled": True})
 
+    async def frontends(req: web.Request):
+        """命令行查状态（nagisa-agent status）。令牌由会话密钥推导，对外表现得和不存在一样。"""
+        want = f"Bearer {status_mod.status_key(cfg.web_session_secret)}"
+        if not hmac.compare_digest(req.headers.get("Authorization", "").encode(), want.encode()):
+            raise web.HTTPNotFound()
+        return web.json_response({"items": await status_mod.collect(char, hub)})
+
     # ---------------------------------------------------------------- wiring
     @web.middleware
     async def headers_mw(req: web.Request, handler):
@@ -428,6 +436,7 @@ def build_app(char: Character, hub: TTSHub | None = None) -> web.Application:
     app.router.add_get(base + r"/assets/{kind:sprites|bg|voice}/{path:.+}", need_auth(asset))
     app.router.add_get(base + r"/api/tts/{mid:\d+}/{idx:\d+}.mp3", need_auth(tts_audio))
     app.router.add_get(base + "/api/tts/status", need_auth(tts_status))
+    app.router.add_get(base + "/api/status", frontends)
     # worker 接口：不走 Cookie，用 Bearer 令牌
     app.router.add_get(base + "/worker/next", worker_next)
     app.router.add_post(base + r"/worker/result/{jid:\d+}", worker_result)
@@ -451,6 +460,7 @@ async def start_web(char: Character, hub: TTSHub | None = None) -> web.AppRunner
     await runner.setup()
     site = web.TCPSite(runner, char.cfg.web_host, char.cfg.web_port)
     await site.start()
+    char.web_started = time.time()
     log.info("网页已启动：http://%s:%s/<secret>/", char.cfg.web_host, char.cfg.web_port)
     return runner
 

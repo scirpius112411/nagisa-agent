@@ -45,6 +45,7 @@ sudo bash nagisa.sh
 
 ```bash
 nagisa-agent list                  # 所有角色、状态、端口
+nagisa-agent status                # 网站、语音生成、Telegram、QQ 各自的实际状态（Telegram 里发 /status 也能看）
 nagisa-agent logs ao -f            # 实时日志
 sudo nagisa-agent restart ao
 sudo nagisa-agent backup all       # 备份数据库和配置（在线备份，不用停服务）

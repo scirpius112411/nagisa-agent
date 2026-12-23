@@ -78,6 +78,7 @@ class TTSHub:
         self.pending: dict[str, asyncio.Future] = {}
         self.jobs: dict[str, dict] = {}         # job_id -> job（已发给 worker、等待结果）
         self.last_seen = 0.0
+        self.last_ok = 0.0                      # 上次成功收到音频的时间
         self._ids = itertools.count(1)
 
     # ---------------------------------------------------------------- 前端侧
@@ -171,6 +172,7 @@ class TTSHub:
             self._resolve(job["hash"])
             return await self.next_job(1)
         jid = str(next(self._ids))
+        job["sent"] = time.time()
         self.jobs[jid] = job
         return {"id": jid, **{k: job[k] for k in ("char", "text", "style", "weight", "parts") if k in job}}
 
@@ -185,6 +187,7 @@ class TTSHub:
             tmp = final.with_suffix(".tmp")
             tmp.write_bytes(data)
             tmp.replace(final)
+            self.last_ok = time.time()
             if marks and job.get("parts") and all(_isnum(x) for x in marks.split(",")):
                 final.with_suffix(".marks").write_text(marks)
         else:
@@ -194,7 +197,11 @@ class TTSHub:
         return True
 
     def status(self) -> dict:
-        return {"online": self.online(), "queued": self.queue.qsize(), "running": len(self.jobs)}
+        # worker 半路退出时，它手上的任务不会有结果：之后又合成成功过、或已超过 10 分钟的，不再算
+        now = time.time()
+        live = [j["sent"] for j in self.jobs.values() if j["sent"] > self.last_ok - 90 and now - j["sent"] < 600]
+        return {"online": self.online(), "queued": self.queue.qsize(), "running": len(live),
+                "stuck": sum(now - t > 90 and t > self.last_ok for t in live)}
 
     def _resolve(self, h: str) -> None:
         fut = self.pending.pop(h, None)
