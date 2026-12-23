@@ -330,7 +330,7 @@ EOF
     yesno "已经有一个叫 napcat 的容器，重启它让新配置生效" y && docker restart napcat >/dev/null
   else
     say "拉取并启动 NapCat（第一次要下载几百 MB）"
-    docker run -d --name napcat --restart=always --network host -e ACCOUNT="$acct" \
+    docker run -d --init --name napcat --restart=always --network host -e ACCOUNT="$acct" -e NAPCAT_QUICK_ACCOUNT="$acct" \
       -e NAPCAT_UID="$(id -u "$SVC_USER" 2>/dev/null || echo 0)" -e NAPCAT_GID="$(id -g "$SVC_USER" 2>/dev/null || echo 0)" \
       -v "$dir/config:/app/napcat/config" -v "$dir/qq:/app/.config/QQ" mlikiowa/napcat-docker:latest >/dev/null \
       || { err "NapCat 启动失败"; return 1; }
@@ -366,7 +366,9 @@ qq_setup() {  # QQ 私聊：NapCat（OneBot v11）用反向 WebSocket 连到本�
 
   ── 在装 NapCat 的机器上 ──────────────────────────────────
   1) 用这个脚本的菜单 2 → 接 QQ → 选 1 装在本机（推荐），或手动：
-     docker run -d --name napcat --restart=always -e ACCOUNT=<小号QQ号> \\
+     docker run -d --init --name napcat --restart=always \\
+       -e ACCOUNT=<小号QQ号> -e NAPCAT_QUICK_ACCOUNT=<小号QQ号> \\
+       -e NAPCAT_UID=1000 -e NAPCAT_GID=1000 \\
        -p 127.0.0.1:6099:6099 -v /opt/napcat/config:/app/napcat/config \\
        -v /opt/napcat/qq:/app/.config/QQ mlikiowa/napcat-docker:latest
   2) 扫码登录：docker logs napcat 里有二维码
@@ -380,6 +382,7 @@ qq_setup() {  # QQ 私聊：NapCat（OneBot v11）用反向 WebSocket 连到本�
 EOF
     [[ -z $dom ]] && warn "还没配 nginx 反代：建议先做菜单 5，用 wss:// 走 HTTPS"
   fi
+  [[ $(cat "$INST_ROOT/$n/mode" 2>/dev/null) == telegram ]] || warn "这个角色没接 Telegram：QQ 能正常聊天，但主动消息要接了 Telegram 并在那边发 /proactive on 才会有"
   ok "QQ 配置已保存，重启后生效"
 }
 
